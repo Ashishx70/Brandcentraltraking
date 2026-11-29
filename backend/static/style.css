@@ -1171,9 +1171,10 @@ input:checked + .slider:before {
     gap: 12px;
     color: var(--text-muted);
     position: sticky;
-    left: 50%;
-    transform: translateX(-50%);
-    width: max-content;
+    left: 0;
+    width: 100%;
+    max-width: calc(100vw - 75px);
+    box-sizing: border-box;
     margin: 0 auto;
 }
 
@@ -1198,9 +1199,10 @@ input:checked + .slider:before {
     gap: 16px;
     user-select: none;
     position: sticky;
-    left: 50%;
-    transform: translateX(-50%);
-    width: max-content;
+    left: 0;
+    width: 100%;
+    max-width: calc(100vw - 75px);
+    box-sizing: border-box;
     margin: 0 auto;
 }
 
