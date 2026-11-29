@@ -71,6 +71,25 @@ document.addEventListener('DOMContentLoaded', () => {
     const tidbDbRequests = document.getElementById('tidb-db-requests');
     const tidbEstRu = document.getElementById('tidb-est-ru');
 
+    // TiDB Date-Wise Delete Elements
+    const tidbDeleteBtn = document.getElementById('tidb-delete-btn');
+    const tidbDeleteModal = document.getElementById('tidb-delete-modal');
+    const tidbDelModalClose = document.getElementById('tidb-del-modal-close');
+    const delScopeSelect = document.getElementById('del-scope-select');
+    const delCalPrevMonth = document.getElementById('del-cal-prev-month');
+    const delCalNextMonth = document.getElementById('del-cal-next-month');
+    const delCalMonthLabel = document.getElementById('del-cal-month-label');
+    const delCalDaysGrid = document.getElementById('del-cal-days-grid');
+    const delSelectedSummary = document.getElementById('del-selected-summary');
+    const delFromLabel = document.getElementById('del-from-label');
+    const delToLabel = document.getElementById('del-to-label');
+    const delSubmitBtn = document.getElementById('del-submit-btn');
+    const delModalFooter = document.getElementById('del-modal-footer');
+    const delConfirmBox = document.getElementById('del-confirm-box');
+    const delConfirmMsg = document.getElementById('del-confirm-msg');
+    const delConfirmCancel = document.getElementById('del-confirm-cancel');
+    const delConfirmYes = document.getElementById('del-confirm-yes');
+
     // Bulk Tracking Mode Toggle Elements
     const screenshotToggle = document.getElementById('screenshot-toggle');
     const modeToggleLabel = document.getElementById('mode-toggle-label');
@@ -2887,9 +2906,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await res.json();
             if (!data.tidb_enabled) {
                 tidbQuotaPill.style.display = 'none';
+                if (tidbDeleteBtn) tidbDeleteBtn.style.display = 'none';
                 return;
             }
             tidbQuotaPill.style.display = 'inline-flex';
+            if (tidbDeleteBtn) tidbDeleteBtn.style.display = 'inline-flex';
             const st = data.storage || {};
             const us = data.usage || {};
             const cl = data.cluster;
@@ -2963,6 +2984,294 @@ document.addEventListener('DOMContentLoaded', () => {
             await loadTidbQuotaStats(true);
             tidbModalRefreshBtn.disabled = false;
             tidbModalRefreshBtn.textContent = 'Refresh';
+        });
+    }
+
+    // --- TiDB Custom Calendar Date-Wise Delete Modal ---
+    const delCalState = {
+        viewYear: new Date().getFullYear(),
+        viewMonth: new Date().getMonth(),
+        start: '',
+        end: '',
+        todayStr: '',
+        datesMap: new Map() // date -> count
+    };
+
+    function getDeleteScopeModule() {
+        const val = delScopeSelect ? delScopeSelect.value : 'current';
+        return val === 'all' ? 'all' : getCurrentModule();
+    }
+
+    function countDeleteRowsInSelection(sDate, eDate) {
+        if (!sDate) return 0;
+        const e = eDate || sDate;
+        let total = 0;
+        delCalState.datesMap.forEach((cnt, dt) => {
+            if (dt >= sDate && dt <= e) total += Number(cnt || 0);
+        });
+        return total;
+    }
+
+    function updateDeleteSummaryAndFooter() {
+        const s = delCalState.start;
+        const e = delCalState.end || s;
+        if (delFromLabel) delFromLabel.textContent = s ? formatDateShort(s) : '-';
+        if (delToLabel) delToLabel.textContent = e ? formatDateShort(e) : '-';
+
+        const count = countDeleteRowsInSelection(s, e);
+        if (delConfirmBox) delConfirmBox.style.display = 'none';
+        if (delModalFooter) delModalFooter.style.display = 'flex';
+
+        if (!s) {
+            if (delSelectedSummary) delSelectedSummary.textContent = 'Select a single date or From–To range above.';
+            if (delSubmitBtn) delSubmitBtn.disabled = true;
+            return;
+        }
+
+        const rangeText = (s === e) ? formatDateShort(s) : `${formatDateShort(s)} - ${formatDateShort(e)}`;
+        const scopeMod = getDeleteScopeModule();
+        const scopeLabel = scopeMod === 'all' ? 'All Portals' : `${scopeMod.toUpperCase()} Portal`;
+
+        if (delSelectedSummary) {
+            delSelectedSummary.textContent = `${rangeText} (${scopeLabel}): ${count.toLocaleString()} row(s) found in TiDB`;
+        }
+        if (delSubmitBtn) {
+            delSubmitBtn.disabled = count <= 0;
+        }
+    }
+
+    function renderDeleteCalendar() {
+        if (!delCalDaysGrid || !delCalMonthLabel) return;
+        const y = delCalState.viewYear;
+        const m = delCalState.viewMonth;
+        const firstDay = new Date(y, m, 1);
+        delCalMonthLabel.textContent = firstDay.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+        const startWeekday = firstDay.getDay();
+        const daysInMonth = new Date(y, m + 1, 0).getDate();
+        const today = delCalState.todayStr || state.calTodayStr || getIstTodayStr();
+        const dStart = delCalState.start;
+        const dEnd = delCalState.end || dStart;
+
+        let html = '';
+        for (let i = 0; i < startWeekday; i++) {
+            html += `<button type="button" class="cal-day empty" disabled></button>`;
+        }
+        for (let day = 1; day <= daysInMonth; day++) {
+            const mm = String(m + 1).padStart(2, '0');
+            const dd = String(day).padStart(2, '0');
+            const iso = `${y}-${mm}-${dd}`;
+            const count = delCalState.datesMap.get(iso) || 0;
+
+            const classes = ['cal-day'];
+            if (iso === today) classes.push('is-today');
+            if (count > 0) classes.push('has-data');
+            if (dStart && (iso === dStart || iso === dEnd)) {
+                classes.push('selected');
+            } else if (dStart && dEnd && iso > dStart && iso < dEnd) {
+                classes.push('in-range');
+            }
+            const title = count > 0 ? `${formatDateShort(iso)}: ${count} saved row(s)` : `${formatDateShort(iso)}: No saved rows`;
+            html += `<button type="button" class="${classes.join(' ')}" data-del-date="${iso}" title="${title}">${day}</button>`;
+        }
+        delCalDaysGrid.innerHTML = html;
+        updateDeleteSummaryAndFooter();
+    }
+
+    async function loadDeleteDates() {
+        try {
+            const mod = getDeleteScopeModule();
+            const res = await fetch(`/api/history/dates?module=${encodeURIComponent(mod)}`);
+            if (!res.ok) return;
+            const info = await res.json();
+            if (info.today) delCalState.todayStr = info.today;
+            const map = new Map();
+            (info.dates || []).forEach(d => {
+                if (d && d.date) map.set(d.date, Number(d.count || 0));
+            });
+            delCalState.datesMap = map;
+            renderDeleteCalendar();
+        } catch (e) {
+            console.warn('Delete calendar dates fetch failed:', e);
+        }
+    }
+
+    function closeTidbDeleteModal() {
+        if (tidbDeleteModal) tidbDeleteModal.style.display = 'none';
+        if (delConfirmBox) delConfirmBox.style.display = 'none';
+        if (delModalFooter) delModalFooter.style.display = 'flex';
+    }
+
+    if (tidbDeleteBtn && tidbDeleteModal) {
+        tidbDeleteBtn.addEventListener('click', async () => {
+            const baseDate = state.calSelectedEnd || state.calTodayStr || getIstTodayStr();
+            const [by, bm] = baseDate.split('-').map(Number);
+            if (by && bm) {
+                delCalState.viewYear = by;
+                delCalState.viewMonth = bm - 1;
+            }
+            delCalState.todayStr = state.calTodayStr || getIstTodayStr();
+            delCalState.start = state.calSelectedStart || delCalState.todayStr;
+            delCalState.end = state.calSelectedEnd || delCalState.start;
+            tidbDeleteModal.style.display = 'flex';
+            renderDeleteCalendar();
+            await loadDeleteDates();
+        });
+    }
+
+    if (tidbDelModalClose) tidbDelModalClose.addEventListener('click', closeTidbDeleteModal);
+    if (tidbDeleteModal) {
+        tidbDeleteModal.addEventListener('click', (e) => {
+            if (e.target === tidbDeleteModal) closeTidbDeleteModal();
+        });
+    }
+
+    if (delScopeSelect) {
+        delScopeSelect.addEventListener('change', loadDeleteDates);
+    }
+
+    if (delCalPrevMonth) {
+        delCalPrevMonth.addEventListener('click', () => {
+            delCalState.viewMonth -= 1;
+            if (delCalState.viewMonth < 0) {
+                delCalState.viewMonth = 11;
+                delCalState.viewYear -= 1;
+            }
+            renderDeleteCalendar();
+        });
+    }
+
+    if (delCalNextMonth) {
+        delCalNextMonth.addEventListener('click', () => {
+            delCalState.viewMonth += 1;
+            if (delCalState.viewMonth > 11) {
+                delCalState.viewMonth = 0;
+                delCalState.viewYear += 1;
+            }
+            renderDeleteCalendar();
+        });
+    }
+
+    if (delCalDaysGrid) {
+        delCalDaysGrid.addEventListener('click', (e) => {
+            const btn = e.target.closest('.cal-day[data-del-date]');
+            if (!btn) return;
+            const clicked = btn.getAttribute('data-del-date');
+            if (!delCalState.start || (delCalState.start && delCalState.end)) {
+                delCalState.start = clicked;
+                delCalState.end = '';
+            } else {
+                if (clicked < delCalState.start) {
+                    delCalState.end = delCalState.start;
+                    delCalState.start = clicked;
+                } else {
+                    delCalState.end = clicked;
+                }
+            }
+            renderDeleteCalendar();
+        });
+    }
+
+    document.querySelectorAll('.del-preset-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const preset = btn.getAttribute('data-preset');
+            const todayStr = delCalState.todayStr || state.calTodayStr || getIstTodayStr();
+            const [y, m, d] = todayStr.split('-').map(Number);
+            const base = new Date(y, m - 1, d);
+            const fmt = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+            let s = todayStr;
+            let e = todayStr;
+            if (preset === 'yesterday') {
+                base.setDate(base.getDate() - 1);
+                s = fmt(base);
+                e = s;
+            } else if (preset === 'last7') {
+                e = todayStr;
+                base.setDate(base.getDate() - 6);
+                s = fmt(base);
+            } else if (preset === 'month') {
+                e = todayStr;
+                s = `${todayStr.slice(0, 8)}01`;
+            }
+            delCalState.start = s;
+            delCalState.end = e;
+            const [ey, em] = e.split('-').map(Number);
+            if (ey && em) {
+                delCalState.viewYear = ey;
+                delCalState.viewMonth = em - 1;
+            }
+            renderDeleteCalendar();
+        });
+    });
+
+    if (delSubmitBtn) {
+        delSubmitBtn.addEventListener('click', () => {
+            const s = delCalState.start;
+            const e = delCalState.end || s;
+            const count = countDeleteRowsInSelection(s, e);
+            if (!s || count <= 0) return;
+            const rangeText = (s === e) ? formatDateShort(s) : `${formatDateShort(s)} - ${formatDateShort(e)}`;
+            const mod = getDeleteScopeModule();
+            const scopeLabel = mod === 'all' ? 'All Portals' : `${mod.toUpperCase()} Portal`;
+            if (delConfirmMsg) {
+                delConfirmMsg.textContent = `Permanently delete ${count.toLocaleString()} row(s) from TiDB for ${rangeText} (${scopeLabel})?`;
+            }
+            if (delModalFooter) delModalFooter.style.display = 'none';
+            if (delConfirmBox) delConfirmBox.style.display = 'block';
+        });
+    }
+
+    if (delConfirmCancel) {
+        delConfirmCancel.addEventListener('click', () => {
+            if (delConfirmBox) delConfirmBox.style.display = 'none';
+            if (delModalFooter) delModalFooter.style.display = 'flex';
+        });
+    }
+
+    if (delConfirmYes) {
+        delConfirmYes.addEventListener('click', async () => {
+            const s = delCalState.start;
+            const e = delCalState.end || s;
+            const mod = getDeleteScopeModule();
+            if (!s) return;
+
+            delConfirmYes.disabled = true;
+            delConfirmYes.textContent = 'Deleting...';
+            try {
+                const res = await fetch('/api/db/delete-range', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ start_date: s, end_date: e, module: mod })
+                });
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    throw new Error(err.detail || 'Delete failed');
+                }
+                const out = await res.json();
+                closeTidbDeleteModal();
+
+                await Promise.all([
+                    loadTidbQuotaStats(true),
+                    loadCalendarDates(false)
+                ]);
+
+                const curStart = state.calSelectedStart;
+                const curEnd = state.calSelectedEnd || curStart;
+                if (curStart && !(curEnd < s || curStart > e)) {
+                    await loadLatestData();
+                }
+
+                showAlert(
+                    `Deleted ${Number(out.deleted_rows || 0).toLocaleString()} row(s) from TiDB for ${s === e ? formatDateShort(s) : `${formatDateShort(s)} - ${formatDateShort(e)}`}.`,
+                    'success',
+                    'TiDB Data Deleted'
+                );
+            } catch (err) {
+                showAlert(`Error deleting TiDB data: ${err.message}`, 'error', 'Delete Failed');
+            } finally {
+                delConfirmYes.disabled = false;
+                delConfirmYes.textContent = 'Yes, Delete Permanently';
+            }
         });
     }
 

@@ -2226,3 +2226,28 @@ async def tidb_quota_and_usage(refresh: bool = False):
         return await asyncio.to_thread(TiDBService.get_quota_and_usage_stats, refresh)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"TiDB stats error: {str(e)}")
+
+
+class DeleteDateRangeRequest(BaseModel):
+    start_date: str
+    end_date: Optional[str] = None
+    module: Optional[str] = "all"
+
+
+@app.post('/api/db/delete-range')
+async def tidb_delete_date_range(body: DeleteDateRangeRequest):
+    """Delete saved TiDB history records for a selected single date or From-To date range."""
+    if not TiDBService.is_configured():
+        raise HTTPException(status_code=400, detail="TiDB is not configured")
+    try:
+        res = await asyncio.to_thread(
+            TiDBService.delete_by_date_range,
+            body.start_date,
+            body.end_date,
+            body.module or "all",
+        )
+        return {"status": "ok", **res}
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"TiDB delete-range error: {str(e)}")

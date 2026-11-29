@@ -629,6 +629,46 @@ class TiDBService:
         }
 
     @classmethod
+    def delete_by_date_range(cls, start_date: str, end_date: Optional[str] = None, module: str = "all") -> dict:
+        """Delete TiDB rows for a user-selected single date or From-To range (optionally scoped by module)."""
+        s_date = (start_date or "").strip()
+        e_date = (end_date or s_date).strip()
+        if not s_date:
+            raise ValueError("start_date is required")
+        if s_date > e_date:
+            s_date, e_date = e_date, s_date
+
+        mod_norm = (module or "all").strip().lower()
+        if not cls.is_configured():
+            return {"start_date": s_date, "end_date": e_date, "module": mod_norm, "deleted_rows": 0}
+
+        cls.init_schema()
+
+        def _op(conn):
+            with conn.cursor() as cur:
+                if mod_norm in ("sale", "return"):
+                    cur.execute(
+                        "DELETE FROM tidb_shipments WHERE sync_date BETWEEN %s AND %s AND module = %s;",
+                        (s_date, e_date, mod_norm),
+                    )
+                else:
+                    cur.execute(
+                        "DELETE FROM tidb_shipments WHERE sync_date BETWEEN %s AND %s;",
+                        (s_date, e_date),
+                    )
+                deleted_cnt = int(cur.rowcount or 0)
+                cls._record_usage(cur, rows_deleted=deleted_cnt, db_requests=1)
+                return deleted_cnt
+
+        deleted = cls._run(_op)
+        return {
+            "start_date": s_date,
+            "end_date": e_date,
+            "module": mod_norm,
+            "deleted_rows": int(deleted or 0),
+        }
+
+    @classmethod
     def _fetch_cloud_api_summary(cls, force_refresh: bool = False) -> dict:
         """Query TiDB Cloud Serverless & Billing REST APIs (cached 180s) using HTTP Digest Auth."""
         pub = getattr(config, "TIDB_PUBLIC_KEY", "").strip()
