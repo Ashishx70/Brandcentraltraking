@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="/static/style.css?v=3.8.3">
+    <link rel="stylesheet" href="/static/style.css?v=3.8.4">
     <!-- Lucide Icons CDN -->
     <script src="https://unpkg.com/lucide@latest"></script>
 </head>
@@ -452,11 +452,25 @@
                             </tr>
                         </thead>
                         <tbody id="table-body">
-                            <tr class="empty-row">
+                            <tr class="empty-row loading-row">
                                 <td colspan="20">
-                                    <div class="empty-state">
-                                        <i data-lucide="file-warning"></i>
-                                        <p>No shipments tracked yet. Upload a sheet to get started.</p>
+                                    <div class="table-multicolor-loader">
+                                        <div class="multicolor-spinner-wrap">
+                                            <div class="multicolor-glow-halo"></div>
+                                            <div class="multicolor-outer-ring"></div>
+                                            <div class="multicolor-inner-ring"></div>
+                                            <div class="multicolor-center-dot"></div>
+                                        </div>
+                                        <div class="multicolor-loading-text">
+                                            <h4 class="loading-title">Connecting & Loading Data...</h4>
+                                            <p class="loading-subtitle">Initializing dashboard and checking recent shipments...</p>
+                                            <div class="loading-dots">
+                                                <span class="dot dot-1"></span>
+                                                <span class="dot dot-2"></span>
+                                                <span class="dot dot-3"></span>
+                                                <span class="dot dot-4"></span>
+                                            </div>
+                                        </div>
                                     </div>
                                 </td>
                             </tr>
@@ -956,6 +970,6 @@
     </div>
 
     <!-- Script -->
-    <script src="/static/app.js?v=3.8.3"></script>
+    <script src="/static/app.js?v=3.8.4"></script>
 </body>
 </html>

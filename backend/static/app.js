@@ -686,6 +686,18 @@ document.addEventListener('DOMContentLoaded', () => {
         dropZone.style.display = 'none';
         selectedFileContainer.style.display = 'block';
 
+        // Clear previous records & immediately show multi-color loading
+        if (state.selectedAwbs) state.selectedAwbs.clear();
+        state.shipments = [];
+        state.filteredShipments = [];
+        startTrackingBtn.disabled = true;
+        exportBtn.disabled = true;
+        clearAllBtn.disabled = true;
+        showTableLoading(
+            'Uploading & Processing Sheet...',
+            `Parsing "${fileName}" (${formatBytes(file.size)}). Validating tracking numbers & preparing directory...`
+        );
+
         // Prepare FormData for server upload
         const formData = new FormData();
         formData.append('file', file);
@@ -1782,6 +1794,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const status = (filterStatus ? filterStatus.value : 'all');
 
         try {
+            showTableLoading('Loading Database Records...', `Loading page ${page} from TiDB cloud...`);
             const url = `/api/history/shipments?start_date=${encodeURIComponent(s)}&end_date=${encodeURIComponent(e)}&module=${encodeURIComponent(mod)}&offset=${offset}&limit=${limit}&search=${encodeURIComponent(query)}&courier=${encodeURIComponent(courier)}&status=${encodeURIComponent(status)}`;
 
             const res = await fetch(url);
@@ -2424,6 +2437,34 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+        function showTableLoading(title = 'Loading Shipments Data...', subtitle = 'Please wait while records are loaded...') {
+        if (!tableBody) return;
+        tableBody.innerHTML = `
+            <tr class="empty-row loading-row">
+                <td colspan="20">
+                    <div class="table-multicolor-loader">
+                        <div class="multicolor-spinner-wrap">
+                            <div class="multicolor-glow-halo"></div>
+                            <div class="multicolor-outer-ring"></div>
+                            <div class="multicolor-inner-ring"></div>
+                            <div class="multicolor-center-dot"></div>
+                        </div>
+                        <div class="multicolor-loading-text">
+                            <h4 class="loading-title">${escapeHtml(title)}</h4>
+                            <p class="loading-subtitle">${escapeHtml(subtitle)}</p>
+                            <div class="loading-dots">
+                                <span class="dot dot-1"></span>
+                                <span class="dot dot-2"></span>
+                                <span class="dot dot-3"></span>
+                                <span class="dot dot-4"></span>
+                            </div>
+                        </div>
+                    </div>
+                </td>
+            </tr>
+        `;
+    }
+
     function renderTable(dataList) {
         if (dataList.length === 0) {
             tableBody.innerHTML = `
@@ -2787,6 +2828,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const courier = (filterCourier ? filterCourier.value : 'all');
         const status = (filterStatus ? filterStatus.value : 'all');
         try {
+            showTableLoading('Loading Database Records...', `Fetching shipments for ${formatDateShort(s)}...`);
             const res = await fetch(`/api/history/shipments?start_date=${encodeURIComponent(s)}&end_date=${encodeURIComponent(e)}&module=${encodeURIComponent(mod)}&offset=0&limit=${limit}&search=${encodeURIComponent(query)}&courier=${encodeURIComponent(courier)}&status=${encodeURIComponent(status)}`);
             if (!res.ok) throw new Error('Failed to load date range');
             const data = await res.json();
@@ -2799,6 +2841,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- Auto-load default TiDB date (Today if synced, else latest previous date) ---
     async function loadLatestData() {
         try {
+            showTableLoading('Connecting to Database...', 'Checking latest records from TiDB cloud...');
             const mod = getCurrentModule();
             const limit = state.rowsPerPage || 50;
             const res = await fetch(`/api/history/default?module=${mod}&limit=${limit}`);
