@@ -2102,11 +2102,17 @@ async def history_available_dates(module: str = "all"):
 
 
 @app.get('/api/history/default')
-async def history_default_load(module: str = "all"):
+async def history_default_load(
+    module: str = "all",
+    limit: int = 50,
+    search: Optional[str] = None,
+    courier: Optional[str] = None,
+    status: Optional[str] = None,
+):
     """
     On app open:
-    - If today (IST) has data in TiDB -> load today's shipments.
-    - Else -> load latest previous date's shipments from TiDB.
+    - If today (IST) has data in TiDB -> load today's shipments (Page 1, 50 rows).
+    - Else -> load latest previous date's shipments from TiDB (Page 1, 50 rows).
     """
     today_str = get_ist_today().isoformat()
     today_api_calls = _get_today_api_calls()
@@ -2118,6 +2124,10 @@ async def history_default_load(module: str = "all"):
             "shipments": [],
             "stats": {"total": 0, "delivered": 0, "transit": 0, "failed": 0, "api_calls": today_api_calls},
             "total_count": 0,
+            "filtered_count": 0,
+            "page": 1,
+            "limit": limit,
+            "total_pages": 1,
             "has_more": False,
             "tidb_enabled": False,
         }
@@ -2134,11 +2144,25 @@ async def history_default_load(module: str = "all"):
                 "shipments": [],
                 "stats": {"total": 0, "delivered": 0, "transit": 0, "failed": 0, "api_calls": today_api_calls},
                 "total_count": 0,
+                "filtered_count": 0,
+                "page": 1,
+                "limit": limit,
+                "total_pages": 1,
                 "has_more": False,
                 "tidb_enabled": True,
             }
 
-        res = await asyncio.to_thread(TiDBService.load_shipments_by_date_range, default_date, default_date, module, 0, 15000)
+        res = await asyncio.to_thread(
+            TiDBService.load_shipments_by_date_range,
+            default_date,
+            default_date,
+            module,
+            0,
+            limit,
+            search,
+            courier,
+            status,
+        )
         stats = res.get("stats", {"total": 0, "delivered": 0, "transit": 0, "failed": 0})
         stats["api_calls"] = today_api_calls
         return {
@@ -2148,6 +2172,10 @@ async def history_default_load(module: str = "all"):
             "shipments": res.get("shipments", []),
             "stats": stats,
             "total_count": res.get("total_count", 0),
+            "filtered_count": res.get("filtered_count", 0),
+            "page": res.get("page", 1),
+            "limit": res.get("limit", limit),
+            "total_pages": res.get("total_pages", 1),
             "has_more": res.get("has_more", False),
             "tidb_enabled": True,
         }
@@ -2161,11 +2189,23 @@ async def history_shipments_by_range(
     end_date: Optional[str] = None,
     module: str = "all",
     offset: int = 0,
-    limit: int = 15000,
+    limit: int = 50,
+    search: Optional[str] = None,
+    courier: Optional[str] = None,
+    status: Optional[str] = None,
 ):
-    """Load shipments for single date or From-To range from TiDB (memory-safe chunked limit)."""
+    """Load shipments for single date or From-To range from TiDB with server-side pagination & search."""
     if not TiDBService.is_configured():
-        return {"shipments": [], "stats": {"total": 0, "delivered": 0, "transit": 0, "failed": 0, "api_calls": _get_today_api_calls()}, "total_count": 0, "has_more": False}
+        return {
+            "shipments": [],
+            "stats": {"total": 0, "delivered": 0, "transit": 0, "failed": 0, "api_calls": _get_today_api_calls()},
+            "total_count": 0,
+            "filtered_count": 0,
+            "page": 1,
+            "limit": limit,
+            "total_pages": 1,
+            "has_more": False,
+        }
     try:
         res = await asyncio.to_thread(
             TiDBService.load_shipments_by_date_range,
@@ -2174,11 +2214,48 @@ async def history_shipments_by_range(
             module,
             offset,
             limit,
+            search,
+            courier,
+            status,
         )
         res["stats"]["api_calls"] = _get_today_api_calls()
         return res
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"TiDB range load error: {str(e)}")
+
+
+@app.get('/api/history/export')
+async def history_export_excel(
+    request: Request,
+    start_date: str,
+    end_date: Optional[str] = None,
+    module: str = "all",
+    search: Optional[str] = None,
+    courier: Optional[str] = None,
+    status: Optional[str] = None,
+):
+    """Stream full Excel export directly from TiDB query (without loading entire dataset into browser memory)."""
+    if not TiDBService.is_configured():
+        raise HTTPException(status_code=400, detail="TiDB is not configured")
+    try:
+        e_date = end_date or start_date
+        rows = await asyncio.to_thread(
+            TiDBService.load_shipments_for_export,
+            start_date,
+            e_date,
+            module,
+            search,
+            courier,
+            status,
+        )
+        if not rows:
+            raise HTTPException(status_code=404, detail="No shipments found for export")
+        task_label = f"brandcentral_{start_date}" if start_date == e_date else f"brandcentral_{start_date}_to_{e_date}"
+        return generate_excel_stream(rows, task_label, request)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"History export error: {str(e)}")
 
 
 @app.get('/api/history/search')

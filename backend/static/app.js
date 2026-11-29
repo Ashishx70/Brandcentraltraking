@@ -270,6 +270,9 @@ document.addEventListener('DOMContentLoaded', () => {
         stats: { total: 0, delivered: 0, transit: 0, failed: 0, api_calls: 0 },
         currentPage: 1,
         rowsPerPage: 50,
+        historyTotalCount: 0,
+        historyFilteredCount: 0,
+        historyTotalPages: 1,
         activeColumnFilters: {}, // Excel column filter tracking
         selectedAwbs: new Set(), // Set of selected tracking numbers
         activeSelectedAwbs: null, // Set of AWBs currently being tracked (null if tracking all)
@@ -636,6 +639,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (state.selectedAwbs) state.selectedAwbs.clear();
         state.stats = { total: 0, delivered: 0, transit: 0, failed: 0, api_calls: state.stats.api_calls || 0 };
         state.currentPage = 1;
+        state.historyTotalCount = 0;
+        state.historyFilteredCount = 0;
+        state.historyTotalPages = 1;
         state.activeColumnFilters = {};
         state.isTracking = false;
         state.isPaused = false;
@@ -1686,7 +1692,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // Direct Excel export from client memory (guarantees export works even if Render woke up recently)
+    // Direct Excel export (streaming from TiDB in history view, or direct from memory in upload tracking)
     exportBtn.addEventListener('click', async () => {
         if (!state.shipments || state.shipments.length === 0) return;
 
@@ -1695,27 +1701,51 @@ document.addEventListener('DOMContentLoaded', () => {
         exportBtn.disabled = true;
 
         try {
-            const res = await fetch('/api/export_direct', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    task_id: state.taskId || 'export',
-                    shipments: state.shipments
-                })
-            });
+            if (state.isHistoryView && state.calSelectedStart) {
+                const s = state.calSelectedStart;
+                const e = state.calSelectedEnd || s;
+                const mod = getCurrentModule();
+                const q = (searchInput ? searchInput.value : '').trim();
+                const courier = (filterCourier ? filterCourier.value : 'all');
+                const status = (filterStatus ? filterStatus.value : 'all');
+                const exportUrl = `/api/history/export?start_date=${encodeURIComponent(s)}&end_date=${encodeURIComponent(e)}&module=${encodeURIComponent(mod)}&search=${encodeURIComponent(q)}&courier=${encodeURIComponent(courier)}&status=${encodeURIComponent(status)}`;
 
-            if (!res.ok) throw new Error('Failed to generate Excel export');
+                const res = await fetch(exportUrl);
+                if (!res.ok) throw new Error('Failed to generate Excel export from database');
 
-            const blob = await res.blob();
-            const url = window.URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            const taskSuffix = state.taskId ? state.taskId.substring(0, 8) : 'export';
-            a.download = `tracking_export_${taskSuffix}.xlsx`;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            window.URL.revokeObjectURL(url);
+                const blob = await res.blob();
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                const fileLabel = s === e ? s : `${s}_to_${e}`;
+                a.download = `brandcentral_history_${fileLabel}.xlsx`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                window.URL.revokeObjectURL(url);
+            } else {
+                const res = await fetch('/api/export_direct', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        task_id: state.taskId || 'export',
+                        shipments: state.shipments
+                    })
+                });
+
+                if (!res.ok) throw new Error('Failed to generate Excel export');
+
+                const blob = await res.blob();
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                const taskSuffix = state.taskId ? state.taskId.substring(0, 8) : 'export';
+                a.download = `tracking_export_${taskSuffix}.xlsx`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                window.URL.revokeObjectURL(url);
+            }
         } catch (e) {
             console.error('[EXPORT ERROR]', e);
             showAlert(`Export failed: ${e.message}`, 'error', 'Export Failed');
@@ -1728,9 +1758,82 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Search & Filters ---
 
-    searchInput.addEventListener('input', () => applyFilters(true));
-    filterCourier.addEventListener('change', () => applyFilters(true));
-    filterStatus.addEventListener('change', () => applyFilters(true));
+    let historySearchDebounceTimer = null;
+
+    async function fetchHistoryPage(targetPage = 1) {
+        if (!state.isHistoryView || !state.calSelectedStart) return;
+
+        const s = state.calSelectedStart;
+        const e = state.calSelectedEnd || s;
+        const mod = getCurrentModule();
+        const limit = state.rowsPerPage || 50;
+        const page = Math.max(1, targetPage);
+        const offset = (page - 1) * limit;
+
+        const query = (searchInput ? searchInput.value : '').trim();
+        const courier = (filterCourier ? filterCourier.value : 'all');
+        const status = (filterStatus ? filterStatus.value : 'all');
+
+        try {
+            const url = `/api/history/shipments?start_date=${encodeURIComponent(s)}&end_date=${encodeURIComponent(e)}&module=${encodeURIComponent(mod)}&offset=${offset}&limit=${limit}&search=${encodeURIComponent(query)}&courier=${encodeURIComponent(courier)}&status=${encodeURIComponent(status)}`;
+
+            const res = await fetch(url);
+            if (!res.ok) throw new Error('Failed to load page');
+            const data = await res.json();
+
+            state.shipments = data.shipments || [];
+            state.filteredShipments = state.shipments;
+            state.currentPage = data.page || page;
+            state.historyTotalCount = data.total_count || 0;
+            state.historyFilteredCount = (data.filtered_count != null) ? data.filtered_count : (data.total_count || 0);
+            state.historyTotalPages = data.total_pages || Math.max(1, Math.ceil(state.historyFilteredCount / limit));
+
+            if (data.stats) {
+                state.stats = {
+                    total: data.stats.total || 0,
+                    delivered: data.stats.delivered || 0,
+                    transit: data.stats.transit || 0,
+                    failed: data.stats.failed || 0,
+                    api_calls: data.stats.api_calls || 0
+                };
+                updateStatsUI();
+            }
+
+            renderCurrentPage();
+            updateSelectionUI();
+            updateDownloadImagesVisibility();
+            saveSessionState();
+        } catch (err) {
+            console.error('[PAGINATION ERROR]', err);
+        }
+    }
+
+    searchInput.addEventListener('input', () => {
+        if (state.isHistoryView) {
+            clearTimeout(historySearchDebounceTimer);
+            historySearchDebounceTimer = setTimeout(() => {
+                fetchHistoryPage(1);
+            }, 300);
+        } else {
+            applyFilters(true);
+        }
+    });
+
+    filterCourier.addEventListener('change', () => {
+        if (state.isHistoryView) {
+            fetchHistoryPage(1);
+        } else {
+            applyFilters(true);
+        }
+    });
+
+    filterStatus.addEventListener('change', () => {
+        if (state.isHistoryView) {
+            fetchHistoryPage(1);
+        } else {
+            applyFilters(true);
+        }
+    });
 
     function applyFilters(resetPage = true) {
         const query = searchInput.value.toLowerCase().trim();
@@ -1849,9 +1952,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 btn.textContent = p;
                 if (p !== currentPage) {
                     btn.addEventListener('click', () => {
-                        state.currentPage = p;
-                        renderCurrentPage();
-                        saveSessionState();
+                        if (state.isHistoryView) {
+                            fetchHistoryPage(p);
+                        } else {
+                            state.currentPage = p;
+                            renderCurrentPage();
+                            saveSessionState();
+                        }
                     });
                 }
                 pagePillsEl.appendChild(btn);
@@ -1860,6 +1967,36 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderCurrentPage() {
+        if (state.isHistoryView) {
+            const total = state.historyFilteredCount != null ? state.historyFilteredCount : (state.historyTotalCount || state.shipments.length);
+            const totalPages = state.historyTotalPages || Math.max(1, Math.ceil(total / state.rowsPerPage)) || 1;
+
+            if (state.currentPage > totalPages) state.currentPage = totalPages;
+            if (state.currentPage < 1)          state.currentPage = 1;
+
+            const onFirst = state.currentPage === 1;
+            const onLast  = state.currentPage === totalPages;
+            firstPageBtn.disabled = onFirst;
+            prevPageBtn.disabled  = onFirst;
+            nextPageBtn.disabled  = onLast;
+            lastPageBtn.disabled  = onLast;
+
+            gotoPageInput.max   = totalPages;
+            gotoPageInput.value = state.currentPage;
+
+            renderPagePills(state.currentPage, totalPages);
+
+            const entriesLabel = document.getElementById('entries-label');
+            if (entriesLabel) {
+                const startRow = total === 0 ? 0 : ((state.currentPage - 1) * state.rowsPerPage + 1);
+                const endRow = Math.min(state.currentPage * state.rowsPerPage, total);
+                entriesLabel.textContent = `Showing ${startRow}-${endRow} of ${total} entries`;
+            }
+
+            renderTable(state.shipments);
+            return;
+        }
+
         const total      = state.filteredShipments.length;
         const totalPages = Math.ceil(total / state.rowsPerPage) || 1;
 
@@ -1898,46 +2035,72 @@ document.addEventListener('DOMContentLoaded', () => {
     // ── Pagination event listeners ────────────────────────────────────────
     firstPageBtn.addEventListener('click', () => {
         if (state.currentPage !== 1) {
-            state.currentPage = 1;
-            renderCurrentPage();
-            saveSessionState();
+            if (state.isHistoryView) {
+                fetchHistoryPage(1);
+            } else {
+                state.currentPage = 1;
+                renderCurrentPage();
+                saveSessionState();
+            }
         }
     });
 
     prevPageBtn.addEventListener('click', () => {
         if (state.currentPage > 1) {
-            state.currentPage--;
-            renderCurrentPage();
-            saveSessionState();
+            if (state.isHistoryView) {
+                fetchHistoryPage(state.currentPage - 1);
+            } else {
+                state.currentPage--;
+                renderCurrentPage();
+                saveSessionState();
+            }
         }
     });
 
     nextPageBtn.addEventListener('click', () => {
-        const totalPages = Math.ceil(state.filteredShipments.length / state.rowsPerPage) || 1;
+        const totalPages = state.isHistoryView
+            ? (state.historyTotalPages || 1)
+            : (Math.ceil(state.filteredShipments.length / state.rowsPerPage) || 1);
         if (state.currentPage < totalPages) {
-            state.currentPage++;
-            renderCurrentPage();
-            saveSessionState();
+            if (state.isHistoryView) {
+                fetchHistoryPage(state.currentPage + 1);
+            } else {
+                state.currentPage++;
+                renderCurrentPage();
+                saveSessionState();
+            }
         }
     });
 
     lastPageBtn.addEventListener('click', () => {
-        const totalPages = Math.ceil(state.filteredShipments.length / state.rowsPerPage) || 1;
+        const totalPages = state.isHistoryView
+            ? (state.historyTotalPages || 1)
+            : (Math.ceil(state.filteredShipments.length / state.rowsPerPage) || 1);
         if (state.currentPage !== totalPages) {
-            state.currentPage = totalPages;
-            renderCurrentPage();
-            saveSessionState();
+            if (state.isHistoryView) {
+                fetchHistoryPage(totalPages);
+            } else {
+                state.currentPage = totalPages;
+                renderCurrentPage();
+                saveSessionState();
+            }
         }
     });
 
     gotoPageBtn.addEventListener('click', () => {
-        const totalPages = Math.ceil(state.filteredShipments.length / state.rowsPerPage) || 1;
+        const totalPages = state.isHistoryView
+            ? (state.historyTotalPages || 1)
+            : (Math.ceil(state.filteredShipments.length / state.rowsPerPage) || 1);
         let page = parseInt(gotoPageInput.value);
         if (isNaN(page) || page < 1) page = 1;
         else if (page > totalPages)   page = totalPages;
-        state.currentPage = page;
-        renderCurrentPage();
-        saveSessionState();
+        if (state.isHistoryView) {
+            fetchHistoryPage(page);
+        } else {
+            state.currentPage = page;
+            renderCurrentPage();
+            saveSessionState();
+        }
     });
 
     gotoPageInput.addEventListener('keydown', (e) => {
@@ -1949,8 +2112,12 @@ document.addEventListener('DOMContentLoaded', () => {
     rowsPerPageSelect.addEventListener('change', () => {
         state.rowsPerPage  = parseInt(rowsPerPageSelect.value) || 50;
         state.currentPage  = 1;
-        renderCurrentPage();
-        saveSessionState();
+        if (state.isHistoryView) {
+            fetchHistoryPage(1);
+        } else {
+            renderCurrentPage();
+            saveSessionState();
+        }
     });
 
 
@@ -1964,6 +2131,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function recalculateStats() {
+        if (state.isHistoryView) return; // In history view, stats are computed directly on TiDB server
         const total = state.shipments.length;
         let delivered = 0;
         let transit = 0;
@@ -2558,13 +2726,19 @@ document.addEventListener('DOMContentLoaded', () => {
         selectedFileContainer.style.display = 'none';
         dropZone.style.display = 'flex';
 
-        if (rows.length > 0) {
-            const lastBatchRow = rows[rows.length - 1];
+        const totalRecords = (data.total_count != null) ? data.total_count : rows.length;
+
+        if (rows.length > 0 || totalRecords > 0) {
+            const lastBatchRow = rows[rows.length - 1] || {};
             state.taskId = lastBatchRow.batch_id || data.task_id || ('task_' + Date.now());
             state.shipments = rows;
-            state.stats = data.stats || { total: rows.length, delivered: 0, transit: 0, failed: 0, api_calls: 0 };
+            state.filteredShipments = rows;
+            state.stats = data.stats || { total: totalRecords, delivered: 0, transit: 0, failed: 0, api_calls: 0 };
             state.isHistoryView = true;
-            state.currentPage = 1;
+            state.currentPage = data.page || 1;
+            state.historyTotalCount = totalRecords;
+            state.historyFilteredCount = (data.filtered_count != null) ? data.filtered_count : totalRecords;
+            state.historyTotalPages = data.total_pages || Math.max(1, Math.ceil(state.historyFilteredCount / (state.rowsPerPage || 50)));
             state.activeColumnFilters = {};
             state.isTracking = false;
             state.isPaused = false;
@@ -2575,17 +2749,11 @@ document.addEventListener('DOMContentLoaded', () => {
             clearAllBtn.disabled = false;
             startTrackingBtn.disabled = false;
 
-            if (data.has_more && progressPanel && progressText) {
-                progressPanel.style.visibility = 'visible';
-                progressBarFill.style.width = '100%';
-                progressPercent.textContent = '100%';
-                progressText.textContent = `Loaded first ${rows.length} of ${data.total_count} shipments (memory cap).`;
-            } else if (progressPanel) {
+            if (progressPanel) {
                 progressPanel.style.visibility = 'hidden';
             }
 
-            applyFilters(true);
-            recalculateStats();
+            renderCurrentPage();
             updateStatsUI();
             updateSelectionUI();
             updateDownloadImagesVisibility();
@@ -2606,8 +2774,13 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!startDate) return;
         const s = startDate;
         const e = endDate || startDate;
+        const limit = state.rowsPerPage || 50;
+        const mod = getCurrentModule();
+        const query = (searchInput ? searchInput.value : '').trim();
+        const courier = (filterCourier ? filterCourier.value : 'all');
+        const status = (filterStatus ? filterStatus.value : 'all');
         try {
-            const res = await fetch(`/api/history/shipments?start_date=${encodeURIComponent(s)}&end_date=${encodeURIComponent(e)}&module=${getCurrentModule()}&limit=15000`);
+            const res = await fetch(`/api/history/shipments?start_date=${encodeURIComponent(s)}&end_date=${encodeURIComponent(e)}&module=${encodeURIComponent(mod)}&offset=0&limit=${limit}&search=${encodeURIComponent(query)}&courier=${encodeURIComponent(courier)}&status=${encodeURIComponent(status)}`);
             if (!res.ok) throw new Error('Failed to load date range');
             const data = await res.json();
             applyHistoryPayload(data, s, e);
@@ -2620,7 +2793,8 @@ document.addEventListener('DOMContentLoaded', () => {
     async function loadLatestData() {
         try {
             const mod = getCurrentModule();
-            const res = await fetch(`/api/history/default?module=${mod}`);
+            const limit = state.rowsPerPage || 50;
+            const res = await fetch(`/api/history/default?module=${mod}&limit=${limit}`);
             if (res.ok) {
                 const data = await res.json();
                 if (data.today) state.calTodayStr = data.today;

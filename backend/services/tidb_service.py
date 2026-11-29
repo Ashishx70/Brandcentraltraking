@@ -1,5 +1,6 @@
 import calendar
 import json
+import math
 import threading
 import time
 from datetime import date, datetime
@@ -394,20 +395,83 @@ class TiDBService:
         return cls._run(_op)
 
     @classmethod
+    def _build_history_filter_clause(
+        cls,
+        s_date: str,
+        e_date: str,
+        mod_norm: str,
+        search: Optional[str] = None,
+        courier: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> Tuple[str, list]:
+        """Build SQL WHERE condition and parameters for TiDB history queries."""
+        where_sql = "sync_date BETWEEN %s AND %s"
+        params: list = [s_date, e_date]
+        if mod_norm in ("sale", "return"):
+            where_sql += " AND module = %s"
+            params.append(mod_norm)
+
+        search_term = (search or "").strip()
+        if search_term:
+            search_pattern = f"%{search_term}%"
+            where_sql += """ AND (
+                tracking_number ILIKE %s OR
+                order_id ILIKE %s OR
+                return_id ILIKE %s OR
+                invoice_no ILIKE %s OR
+                item_sku ILIKE %s OR
+                seller_name ILIKE %s OR
+                courier ILIKE %s OR
+                channel ILIKE %s OR
+                amt ILIKE %s OR
+                last_location ILIKE %s
+            )"""
+            params.extend([search_pattern] * 10)
+
+        if courier and courier.strip().lower() != "all":
+            where_sql += " AND LOWER(courier) = %s"
+            params.append(courier.strip().lower())
+
+        if status and status.strip().lower() != "all":
+            st = status.strip().lower()
+            if st == "delivered":
+                where_sql += " AND LOWER(status) = 'delivered'"
+            elif st in ("in transit", "transit"):
+                where_sql += " AND (LOWER(status) LIKE '%%transit%%' OR LOWER(status) LIKE '%%picked%%' OR LOWER(status) LIKE '%%out for%%')"
+            elif st in ("exception", "exceptions", "failed"):
+                where_sql += " AND (LOWER(status) LIKE '%%fail%%' OR LOWER(status) LIKE '%%invalid%%' OR LOWER(status) LIKE '%%error%%' OR LOWER(status) LIKE '%%return%%' OR LOWER(status) LIKE '%%cancel%%' OR LOWER(status) LIKE '%%except%%')"
+            elif st == "pending":
+                where_sql += " AND (status IS NULL OR LOWER(status) = 'pending' OR status = '' OR status = '-')"
+
+        return where_sql, params
+
+    @classmethod
     def load_shipments_by_date_range(
         cls,
         start_date: str,
         end_date: str,
         module: str = "all",
         offset: int = 0,
-        limit: int = 15000,
+        limit: int = 50,
+        search: Optional[str] = None,
+        courier: Optional[str] = None,
+        status: Optional[str] = None,
     ) -> dict:
         """
-        Load shipments for a single date or From-To range.
+        Load shipments for a single date or From-To range with server-side pagination & search.
         Excludes heavy events_json to protect Render 512MB RAM and keep transfers fast.
         """
         if not cls.is_configured():
-            return {"shipments": [], "stats": {"total": 0, "delivered": 0, "transit": 0, "failed": 0}, "total_count": 0, "has_more": False}
+            return {
+                "shipments": [],
+                "stats": {"total": 0, "delivered": 0, "transit": 0, "failed": 0},
+                "total_count": 0,
+                "filtered_count": 0,
+                "page": 1,
+                "limit": limit or 50,
+                "total_pages": 1,
+                "has_more": False,
+            }
 
         cls.init_schema()
         mod_norm = (module or "all").strip().lower()
@@ -416,17 +480,29 @@ class TiDBService:
         if s_date > e_date:
             s_date, e_date = e_date, s_date
 
-        safe_limit = max(1, min(int(limit or 15000), 15000))
+        safe_limit = max(1, min(int(limit or 50), 1000))
         safe_offset = max(0, int(offset or 0))
+
+        # Base date range condition (for overall date stats)
+        base_where_sql = "sync_date BETWEEN %s AND %s"
+        base_params: list = [s_date, e_date]
+        if mod_norm in ("sale", "return"):
+            base_where_sql += " AND module = %s"
+            base_params.append(mod_norm)
+
+        # Filtered condition (for search/courier/status)
+        filter_where_sql, filter_params = cls._build_history_filter_clause(
+            s_date, e_date, mod_norm, search, courier, status
+        )
+        has_filter = bool(
+            (search and search.strip())
+            or (courier and courier.strip().lower() != "all")
+            or (status and status.strip().lower() != "all")
+        )
 
         def _op(conn):
             with conn.cursor() as cur:
-                where_sql = "sync_date BETWEEN %s AND %s"
-                params: list = [s_date, e_date]
-                if mod_norm in ("sale", "return"):
-                    where_sql += " AND module = %s"
-                    params.append(mod_norm)
-
+                # 1. Total date stats across entire date range
                 cur.execute(f"""
                 SELECT
                     COUNT(*),
@@ -434,8 +510,8 @@ class TiDBService:
                     COALESCE(SUM(CASE WHEN LOWER(status) LIKE '%%transit%%' OR LOWER(status) LIKE '%%picked%%' OR LOWER(status) LIKE '%%out for%%' THEN 1 ELSE 0 END), 0),
                     COALESCE(SUM(CASE WHEN LOWER(status) LIKE '%%fail%%' OR LOWER(status) LIKE '%%invalid%%' OR LOWER(status) LIKE '%%error%%' OR LOWER(status) LIKE '%%return%%' OR LOWER(status) LIKE '%%cancel%%' OR LOWER(status) LIKE '%%except%%' THEN 1 ELSE 0 END), 0)
                 FROM tidb_shipments
-                WHERE {where_sql};
-                """, params)
+                WHERE {base_where_sql};
+                """, base_params)
                 st_row = cur.fetchone()
                 total_count = int(st_row[0] or 0)
                 stats = {
@@ -445,6 +521,14 @@ class TiDBService:
                     "failed": int(st_row[3] or 0),
                 }
 
+                # 2. Filtered count
+                if has_filter:
+                    cur.execute(f"SELECT COUNT(*) FROM tidb_shipments WHERE {filter_where_sql};", filter_params)
+                    filtered_count = int(cur.fetchone()[0] or 0)
+                else:
+                    filtered_count = total_count
+
+                # 3. Paginated rows for requested page
                 cur.execute(f"""
                 SELECT
                     id, sync_date, batch_id, batch_seq, module,
@@ -453,10 +537,10 @@ class TiDBService:
                     tracking_number, courier, platform_status, status,
                     last_location, timestamp_val, last_sync, screenshot
                 FROM tidb_shipments
-                WHERE {where_sql}
+                WHERE {filter_where_sql}
                 ORDER BY sync_date DESC, batch_seq ASC, row_order ASC, id ASC
                 LIMIT %s OFFSET %s;
-                """, params + [safe_limit, safe_offset])
+                """, filter_params + [safe_limit, safe_offset])
 
                 rows = cur.fetchall()
                 shipments = []
@@ -488,12 +572,82 @@ class TiDBService:
                     })
 
                 cls._record_usage(cur, rows_read=len(shipments), db_requests=1)
+                page = (safe_offset // safe_limit) + 1
+                total_pages = max(1, math.ceil(filtered_count / safe_limit))
                 return {
                     "shipments": shipments,
                     "stats": stats,
                     "total_count": total_count,
-                    "has_more": (safe_offset + len(shipments)) < total_count,
+                    "filtered_count": filtered_count,
+                    "page": page,
+                    "limit": safe_limit,
+                    "total_pages": total_pages,
+                    "has_more": (safe_offset + len(shipments)) < filtered_count,
                 }
+
+        return cls._run(_op)
+
+    @classmethod
+    def load_shipments_for_export(
+        cls,
+        start_date: str,
+        end_date: str,
+        module: str = "all",
+        search: Optional[str] = None,
+        courier: Optional[str] = None,
+        status: Optional[str] = None,
+        limit: int = 50000,
+    ) -> List[tuple]:
+        """
+        Load shipment rows formatted as 18-element tuples for streaming Excel export directly from TiDB.
+        """
+        if not cls.is_configured():
+            return []
+
+        cls.init_schema()
+        mod_norm = (module or "all").strip().lower()
+        s_date = start_date
+        e_date = end_date or start_date
+        if s_date > e_date:
+            s_date, e_date = e_date, s_date
+
+        safe_limit = max(1, min(int(limit or 50000), 100000))
+
+        where_sql, params = cls._build_history_filter_clause(
+            s_date, e_date, mod_norm, search, courier, status
+        )
+
+        def _op(conn):
+            with conn.cursor() as cur:
+                cur.execute(f"""
+                SELECT
+                    COALESCE(channel, ''),
+                    COALESCE(seller_name, ''),
+                    COALESCE(return_date, ''),
+                    COALESCE(return_id, ''),
+                    COALESCE(mp_date, ''),
+                    COALESCE(days_left, ''),
+                    COALESCE(invoice_no, ''),
+                    COALESCE(order_id, ''),
+                    COALESCE(item_sku, ''),
+                    COALESCE(amt, ''),
+                    COALESCE(tracking_number, ''),
+                    COALESCE(courier, ''),
+                    COALESCE(platform_status, ''),
+                    COALESCE(status, 'Pending'),
+                    COALESCE(last_location, 'Awaiting scan'),
+                    COALESCE(timestamp_val, '-'),
+                    COALESCE(last_sync, '-'),
+                    COALESCE(screenshot, '-')
+                FROM tidb_shipments
+                WHERE {where_sql}
+                ORDER BY sync_date DESC, batch_seq ASC, row_order ASC, id ASC
+                LIMIT %s;
+                """, params + [safe_limit])
+
+                rows = cur.fetchall()
+                cls._record_usage(cur, rows_read=len(rows), db_requests=1)
+                return rows
 
         return cls._run(_op)
 
