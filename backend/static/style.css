@@ -3099,11 +3099,13 @@ input:checked + .slider:before {
     cursor: pointer;
     background: #ecfdf5;
     border: 1px solid #a7f3d0;
-    border-radius: 8px;
-    padding: 4px 10px;
+    border-radius: 9px;
+    padding: 6px 11px;
+    font-size: 0.82rem;
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    white-space: nowrap;
     transition: all 0.15s ease;
 }
 

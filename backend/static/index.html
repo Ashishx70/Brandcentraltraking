@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="/static/style.css?v=3.6.3">
+    <link rel="stylesheet" href="/static/style.css?v=3.6.4">
     <!-- Lucide Icons CDN -->
     <script src="https://unpkg.com/lucide@latest"></script>
 </head>
@@ -50,13 +50,6 @@
                 <div class="header-stat">
                     <span class="stat-lbl text-api">API Hits:</span>
                     <span class="stat-val text-api" id="stat-api">0</span>
-                </div>
-                <div class="header-stat header-tidb-pill" id="tidb-quota-pill" title="Click for TiDB 50 GiB storage & monthly writes details">
-                    <span class="stat-lbl text-tidb">TiDB Free:</span>
-                    <span class="stat-val text-tidb" id="stat-tidb-space">50 GiB</span>
-                    <span class="tidb-mini-sep">&bull;</span>
-                    <span class="stat-lbl text-tidb">Writes:</span>
-                    <span class="stat-val text-tidb" id="stat-tidb-writes">0</span>
                 </div>
 
                 <!-- Live Tracking ETA Section (Visible during sync in pehle wali patti) -->
@@ -137,6 +130,15 @@
                             <button type="button" id="cal-apply-btn" class="cal-apply-btn">Apply</button>
                         </div>
                     </div>
+                </div>
+
+                <!-- TiDB Storage & Writes Pill (Right of Calendar) -->
+                <div class="header-tidb-pill" id="tidb-quota-pill" title="Click for TiDB 50 GiB storage & monthly writes details">
+                    <span class="stat-lbl text-tidb">TiDB Free:</span>
+                    <span class="stat-val text-tidb" id="stat-tidb-space">50 GiB</span>
+                    <span class="tidb-mini-sep">&bull;</span>
+                    <span class="stat-lbl text-tidb">Writes:</span>
+                    <span class="stat-val text-tidb" id="stat-tidb-writes">0</span>
                 </div>
 
                 <!-- Admin Module Switcher (Only visible to Admin) -->
