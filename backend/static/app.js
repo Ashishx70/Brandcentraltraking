@@ -1898,6 +1898,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 select.value = val;
                 const textSpan = item.querySelector('span:last-child');
                 if (textSpan) label.textContent = textSpan.textContent;
+                const dot = item.querySelector('.dropdown-item-dot');
+                if (dot) {
+                    const triggerIcon = trigger.querySelector('.dropdown-trigger-icon');
+                    if (triggerIcon) {
+                        triggerIcon.style.color = dot.style.background;
+                    }
+                }
                 menu.querySelectorAll('.glass-dropdown-item').forEach(i => i.classList.remove('active'));
                 item.classList.add('active');
                 menu.style.display = 'none';
