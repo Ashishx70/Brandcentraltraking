@@ -167,7 +167,7 @@ function setupAutoDeleteTrigger() {
 // 3. In Google Apps Script Editor: select 'setupDailyTiDBCleanupTrigger' and click Run once.
 // ==========================================================================
 
-const TIDB_CLEANUP_APP_URL = "https://your-render-app.onrender.com"; // <-- Replace with your Render URL
+const TIDB_CLEANUP_APP_URL = "https://brandcentralcouriertraking.onrender.com";
 const TIDB_CLEANUP_SECRET  = "bc_tidb_cleanup_2026_x9k4m2";         // <-- Same as CLEANUP_SECRET env var
 
 /**
