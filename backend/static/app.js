@@ -2895,8 +2895,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const cl = data.cluster;
             const bl = data.billing;
 
+            const usedMb = Number(st.used_mb || 0);
+            const usedLabel = usedMb >= 1024
+                ? `${(usedMb / 1024).toFixed(2)} GiB`
+                : `${usedMb.toFixed(2)} MB`;
             const remGib = Number(st.remaining_gib ?? 50).toFixed(2);
-            if (statTidbSpace) statTidbSpace.textContent = `${remGib} GiB`;
+            if (statTidbSpace) statTidbSpace.textContent = usedLabel;
             if (statTidbWrites) statTidbWrites.textContent = formatCompactNumber(us.rows_written || 0);
 
             if (tidbClusterSubtitle) {
@@ -2908,10 +2912,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             if (tidbUsedLabel) {
-                const usedMb = Number(st.used_mb || 0);
-                tidbUsedLabel.textContent = usedMb >= 1024
-                    ? `${(usedMb / 1024).toFixed(2)} GiB`
-                    : `${usedMb.toFixed(2)} MB`;
+                tidbUsedLabel.textContent = usedLabel;
             }
             if (tidbLeftLabel) tidbLeftLabel.textContent = `${remGib} GiB Free`;
             if (tidbStorageBar) {
