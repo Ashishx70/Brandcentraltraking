@@ -1231,26 +1231,27 @@ input:checked + .slider:before {
     filter: drop-shadow(0 0 6px rgba(99, 102, 241, 0.35));
 }
 
-/* Center branded package icon core */
+/* Center branded delivery truck icon core */
 .multicolor-icon-core {
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     border-radius: 50%;
-    background: #f8fafc;
-    border: 1.5px solid #e2e8f0;
+    background: #ffffff;
+    border: 1.5px solid #e0e7ff;
     display: flex;
     align-items: center;
     justify-content: center;
     color: #4f46e5;
-    box-shadow: 0 2px 6px rgba(79, 70, 229, 0.12);
+    box-shadow: 0 2px 8px rgba(79, 70, 229, 0.15);
     animation: pulseIconCore 2s ease-in-out infinite alternate;
     z-index: 2;
 }
 
 .multicolor-icon-core svg {
-    width: 17px;
-    height: 17px;
+    width: 20px;
+    height: 20px;
     stroke: #4f46e5;
+    stroke-width: 2.2px;
 }
 
 @keyframes pulseIconCore {
