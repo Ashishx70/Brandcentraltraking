@@ -222,14 +222,15 @@ class TrackingService:
                                 action_txt = f"Retrying ({retry_idx + 1}/{retry_total}): {awb}"
                                 log_msg = f"[RETRY {retry_idx + 1}/{retry_total}] {courier} {awb}: {result['status']}"
                             print(log_msg)
-                            await progress_callback(
-                                progress=pct,
-                                current_action=action_txt,
-                                log_message=log_msg,
-                                log_level=log_level,
-                                shipment=lead,
-                                record_api=True
-                            )
+                            if not TrackingService.is_stopped(task_id):
+                                await progress_callback(
+                                    progress=pct,
+                                    current_action=action_txt,
+                                    log_message=log_msg,
+                                    log_level=log_level,
+                                    shipment=lead,
+                                    record_api=True
+                                )
                     except Exception as e:
                         error_msg = str(e) or type(e).__name__
                         last_sync_str = datetime.now().strftime("%d-%m-%Y %I:%M:%S %p")
@@ -325,14 +326,15 @@ class TrackingService:
                         label = "Ekart" if bucket == "ekart" else "BlueDart"
                         msg = f"[{completed_count}/{display_total}] {label} batch ({len(batch_groups)} AWBs) synced"
                         print(msg)
-                        await progress_callback(
-                            progress=pct,
-                            current_action=f"Synced {label} batch ({completed_count}/{display_total})",
-                            log_message=msg,
-                            log_level="info",
-                            shipments_batch=leads_updated,
-                            record_api=True
-                        )
+                        if not TrackingService.is_stopped(task_id):
+                            await progress_callback(
+                                progress=pct,
+                                current_action=f"Synced {label} batch ({completed_count}/{display_total})",
+                                log_message=msg,
+                                log_level="info",
+                                shipments_batch=leads_updated,
+                                record_api=True
+                            )
                 except Exception as e:
                     # Fallback gracefully to single-item tracking if unexpected batch exception occurs
                     print(f"[{bucket.upper()} BATCH ERROR] {e} - queueing {len(batch_groups)} groups for single retry")
@@ -426,15 +428,21 @@ class TrackingService:
             for g in single_groups:
                 work_coroutines.append(process_single_group(g))
 
-            # Execute in manageable chunks so Stop interrupts quickly
-            unit_chunk_size = 40
+            # Execute in small interruptible chunks so Stop pauses immediately
+            unit_chunk_size = 4
             for i in range(0, len(work_coroutines), unit_chunk_size):
                 if TrackingService.is_stopped(task_id):
                     break
                 coro_slice = work_coroutines[i:i + unit_chunk_size]
                 tasks = [asyncio.create_task(c) for c in coro_slice]
                 try:
-                    await asyncio.gather(*tasks)
+                    done, pending = await asyncio.wait(tasks, timeout=0.8)
+                    while pending:
+                        if TrackingService.is_stopped(task_id):
+                            for p in pending:
+                                p.cancel()
+                            break
+                        done_next, pending = await asyncio.wait(pending, timeout=0.4)
                 except asyncio.CancelledError:
                     for t in tasks:
                         if not t.done():

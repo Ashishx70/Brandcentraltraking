@@ -999,7 +999,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (state.isTracking && !state.isStopping) {
                 try {
                     state.isStopping = true;
-                    progressText.textContent = 'Stopping after current sync...';
+                    progressText.textContent = 'Stopping sync...';
                     updateStopResumeButtonUI();
                     await fetch('/api/track/stop', {
                         method: 'POST',
@@ -1010,9 +1010,14 @@ document.addEventListener('DOMContentLoaded', () => {
                         clearTimeout(pollTimer);
                         pollTimer = null;
                     }
-                    if (!isPollingActive) {
-                        pollProgress();
-                    }
+                    isPollingActive = false;
+                    state.isTracking = false;
+                    state.isStopping = false;
+                    state.isPaused = true;
+                    updateStopResumeButtonUI();
+                    setEtaIdle();
+                    progressText.textContent = 'Sync Paused. Click Start to resume.';
+                    saveSessionState(true);
                 } catch (err) {
                     state.isStopping = false;
                     updateStopResumeButtonUI();

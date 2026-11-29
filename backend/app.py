@@ -1208,16 +1208,17 @@ async def start_tracking(body: StartTrackRequest, background_tasks: BackgroundTa
 
 @app.post('/api/track/stop')
 async def stop_tracking(body: StopTrackingRequest):
-    """Gracefully pause background tracking after in-flight shipments finish."""
-    TrackingService.request_stop(body.task_id)
+    """Gracefully pause background tracking immediately."""
+    task_id = body.task_id
+    TrackingService.request_stop(task_id)
     try:
         conn = sqlite3.connect(DB_PATH, timeout=30.0)
-        conn.execute("UPDATE tasks SET current_action = ? WHERE task_id = ? AND status = 'running'", ("Stopping after current sync...", body.task_id))
+        conn.execute("UPDATE tasks SET status = 'paused', current_action = 'Sync paused' WHERE task_id = ?", (task_id,))
         conn.commit()
         conn.close()
     except Exception:
         pass
-    return {"status": "stopping", "task_id": body.task_id}
+    return {"status": "paused", "task_id": task_id}
 
 
 @app.post('/api/track/sync_single')
