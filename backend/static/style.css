@@ -503,18 +503,32 @@ body {
 .buttons-group {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 7px;
     flex-wrap: wrap;
+}
+
+.buttons-group .btn {
+    padding: 4px 11px;
+    font-size: 0.78rem;
+    gap: 5px;
+    border-radius: 6px;
+    line-height: 1.25;
+}
+
+.buttons-group .btn svg,
+.buttons-group .btn [data-lucide] {
+    width: 13px;
+    height: 13px;
 }
 
 /* Mode Toggle Container */
 .mode-toggle-container {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     background: #f8fafc;
     border: 1px solid var(--card-border);
-    padding: 6px 12px;
+    padding: 3px 9px;
     border-radius: 50px;
     cursor: pointer;
     user-select: none;
@@ -961,15 +975,21 @@ input:checked + .slider:before {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    padding: 8px 18px;
-    font-size: 0.85rem;
+    gap: 6px;
+    padding: 6px 14px;
+    font-size: 0.82rem;
     font-weight: 600;
-    border-radius: var(--radius-md);
+    border-radius: 7px;
     border: none;
     cursor: pointer;
     font-family: inherit;
     transition: var(--transition-smooth);
+}
+
+.btn svg,
+.btn [data-lucide] {
+    width: 14px;
+    height: 14px;
 }
 
 .btn:disabled {
