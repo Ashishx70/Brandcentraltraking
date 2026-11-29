@@ -1,6 +1,7 @@
 import calendar
 import json
 import threading
+import time
 from datetime import date, datetime
 from typing import List, Optional, Tuple
 from zoneinfo import ZoneInfo
@@ -9,6 +10,8 @@ import psycopg2
 from psycopg2 import OperationalError, InterfaceError
 from psycopg2.extras import execute_values
 from psycopg2.pool import ThreadedConnectionPool
+import requests
+from requests.auth import HTTPDigestAuth
 
 import config
 
@@ -61,6 +64,8 @@ class TiDBService:
     _pool_lock = threading.Lock()
     _pool: Optional[ThreadedConnectionPool] = None
     _schema_ready = False
+    _cloud_api_lock = threading.Lock()
+    _cloud_api_cache: dict = {"ts": 0.0, "data": None}
 
     @classmethod
     def is_configured(cls) -> bool:
@@ -174,9 +179,36 @@ class TiDBService:
                 cur.execute("CREATE INDEX IF NOT EXISTS idx_tidb_ship_date_mod ON tidb_shipments (sync_date, module, batch_seq, row_order);")
                 cur.execute("CREATE INDEX IF NOT EXISTS idx_tidb_ship_awb ON tidb_shipments (tracking_number);")
                 cur.execute("CREATE INDEX IF NOT EXISTS idx_tidb_ship_batch ON tidb_shipments (batch_id);")
+                cur.execute("""
+                CREATE TABLE IF NOT EXISTS tidb_monthly_usage (
+                    usage_month VARCHAR(7) PRIMARY KEY,
+                    rows_written BIGINT NOT NULL DEFAULT 0,
+                    rows_read BIGINT NOT NULL DEFAULT 0,
+                    rows_deleted BIGINT NOT NULL DEFAULT 0,
+                    db_requests BIGINT NOT NULL DEFAULT 0,
+                    bytes_written BIGINT NOT NULL DEFAULT 0,
+                    updated_at TIMESTAMPTZ DEFAULT NOW()
+                );
+                """)
 
         cls._run(_init)
         cls._schema_ready = True
+
+    @staticmethod
+    def _record_usage(cur, rows_written: int = 0, rows_read: int = 0, rows_deleted: int = 0, db_requests: int = 1, bytes_written: int = 0):
+        month_key = get_ist_today().strftime("%Y-%m")
+        cur.execute("""
+        INSERT INTO tidb_monthly_usage (
+            usage_month, rows_written, rows_read, rows_deleted, db_requests, bytes_written, updated_at
+        ) VALUES (%s, %s, %s, %s, %s, %s, NOW())
+        ON CONFLICT (usage_month) DO UPDATE SET
+            rows_written = tidb_monthly_usage.rows_written + EXCLUDED.rows_written,
+            rows_read = tidb_monthly_usage.rows_read + EXCLUDED.rows_read,
+            rows_deleted = tidb_monthly_usage.rows_deleted + EXCLUDED.rows_deleted,
+            db_requests = tidb_monthly_usage.db_requests + EXCLUDED.db_requests,
+            bytes_written = tidb_monthly_usage.bytes_written + EXCLUDED.bytes_written,
+            updated_at = NOW();
+        """, (month_key, int(rows_written), int(rows_read), int(rows_deleted), int(db_requests), int(bytes_written)))
 
     @classmethod
     def upsert_batch_initial(cls, batch_id: str, module: str, shipments: List[dict], sync_date_str: Optional[str] = None) -> str:
@@ -261,6 +293,8 @@ class TiDBService:
                 # Chunk into 1000-row bursts to stay well within packet/memory budgets
                 for i in range(0, len(rows), 1000):
                     execute_values(cur, sql, rows[i:i + 1000], page_size=500)
+                approx_bytes = sum(sum(len(str(c)) for c in r) + 180 for r in rows)
+                cls._record_usage(cur, rows_written=len(rows), db_requests=max(1, (len(rows) + 999) // 1000), bytes_written=approx_bytes)
                 return eff_date
 
         return cls._run(_op)
@@ -313,6 +347,8 @@ class TiDBService:
             """
             with conn.cursor() as cur:
                 execute_values(cur, sql, vals, page_size=200)
+                approx_bytes = sum(sum(len(str(c)) for c in v) + 90 for v in vals)
+                cls._record_usage(cur, rows_written=len(vals), db_requests=1, bytes_written=approx_bytes)
 
         cls._run(_op)
 
@@ -448,6 +484,7 @@ class TiDBService:
                         "screenshot": r[22] or "-",
                     })
 
+                cls._record_usage(cur, rows_read=len(shipments), db_requests=1)
                 return {
                     "shipments": shipments,
                     "stats": stats,
@@ -519,6 +556,7 @@ class TiDBService:
                         "last_sync": r[21] or "-",
                         "screenshot": r[22] or "-",
                     })
+                cls._record_usage(cur, rows_read=len(out), db_requests=1)
                 return out
 
         return cls._run(_op)
@@ -576,11 +614,206 @@ class TiDBService:
         def _op(conn):
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM tidb_shipments WHERE sync_date <= %s;", (cutoff.isoformat(),))
-                return cur.rowcount
+                deleted_cnt = int(cur.rowcount or 0)
+                cls._record_usage(cur, rows_deleted=deleted_cnt, db_requests=1)
+                return deleted_cnt
 
         deleted = cls._run(_op)
         return {
             "run_date_ist": ref_date.isoformat(),
             "cutoff_date": cutoff.isoformat(),
             "deleted_rows": int(deleted or 0),
+        }
+
+    @classmethod
+    def _fetch_cloud_api_summary(cls, force_refresh: bool = False) -> dict:
+        """Query TiDB Cloud Serverless & Billing REST APIs (cached 180s) using HTTP Digest Auth."""
+        pub = getattr(config, "TIDB_PUBLIC_KEY", "").strip()
+        priv = getattr(config, "TIDB_PRIVATE_KEY", "").strip()
+        cid = getattr(config, "TIDB_CLUSTER_ID", "").strip()
+        if not pub or not priv:
+            return {"enabled": False, "cluster": None, "billing": None}
+
+        now = time.time()
+        with cls._cloud_api_lock:
+            cached = cls._cloud_api_cache.get("data")
+            if not force_refresh and cached and (now - cls._cloud_api_cache.get("ts", 0.0) < 180):
+                return cached
+
+        auth = HTTPDigestAuth(pub, priv)
+        cluster_info = None
+        billing_info = None
+        month_key = get_ist_today().strftime("%Y-%m")
+
+        try:
+            if cid:
+                r = requests.get(f"https://serverless.tidbapi.com/v1beta1/clusters/{cid}", auth=auth, timeout=8)
+                if r.status_code == 200:
+                    c = r.json()
+                    cluster_info = {
+                        "id": c.get("clusterId") or cid,
+                        "display_name": c.get("displayName") or "brandcentral-tracking",
+                        "service_plan": c.get("servicePlan") or "Starter",
+                        "state": c.get("state") or "ACTIVE",
+                        "engine_type": c.get("engineType") or "POSTGRESQL_COMPATIBLE",
+                        "region": (c.get("region") or {}).get("displayName") or (c.get("region") or {}).get("regionId") or "",
+                    }
+            else:
+                r = requests.get("https://serverless.tidbapi.com/v1beta1/clusters", auth=auth, timeout=8)
+                if r.status_code == 200:
+                    clusters = r.json().get("clusters") or []
+                    if clusters:
+                        c = clusters[0]
+                        cid = c.get("clusterId") or ""
+                        cluster_info = {
+                            "id": cid,
+                            "display_name": c.get("displayName") or "",
+                            "service_plan": c.get("servicePlan") or "Starter",
+                            "state": c.get("state") or "ACTIVE",
+                            "engine_type": c.get("engineType") or "",
+                            "region": (c.get("region") or {}).get("displayName") or "",
+                        }
+        except Exception as e:
+            print(f"[TiDB Cloud API] Cluster check warning: {e}")
+
+        try:
+            b_url = (
+                f"https://billing.tidbapi.com/v1beta1/bills/{month_key}/clusters/{cid}"
+                if cid else f"https://billing.tidbapi.com/v1beta1/bills/{month_key}"
+            )
+            br = requests.get(b_url, auth=auth, timeout=8)
+            if br.status_code == 200:
+                ov = br.json().get("overview") or {}
+                billing_info = {
+                    "billed_month": ov.get("billedMonth") or month_key,
+                    "running_total": ov.get("runningTotal") or "0",
+                    "total_cost": ov.get("totalCost") or "0",
+                    "credits": ov.get("credits") or "0",
+                }
+        except Exception as e:
+            print(f"[TiDB Cloud API] Billing check warning: {e}")
+
+        result = {"enabled": True, "cluster": cluster_info, "billing": billing_info}
+        with cls._cloud_api_lock:
+            cls._cloud_api_cache = {"ts": time.time(), "data": result}
+        return result
+
+    @classmethod
+    def get_quota_and_usage_stats(cls, force_refresh: bool = False) -> dict:
+        """
+        Return live TiDB row-storage usage vs 50 GiB free quota, monthly write/read activity,
+        and TiDB Cloud cluster + billing metadata from API keys.
+        """
+        month_key = get_ist_today().strftime("%Y-%m")
+        limit_gib = 50.0
+        limit_bytes = int(limit_gib * (1024 ** 3))
+        ru_limit = 500_000_000
+
+        empty_payload = {
+            "tidb_enabled": cls.is_configured(),
+            "cloud_api_enabled": bool(getattr(config, "TIDB_PUBLIC_KEY", "") and getattr(config, "TIDB_PRIVATE_KEY", "")),
+            "cluster": None,
+            "billing": None,
+            "storage": {
+                "limit_gib": limit_gib,
+                "used_bytes": 0,
+                "used_mb": 0.0,
+                "used_gib": 0.0,
+                "remaining_gib": limit_gib,
+                "used_pct": 0.0,
+                "total_saved_rows": 0,
+            },
+            "usage": {
+                "usage_month": month_key,
+                "rows_written": 0,
+                "rows_read": 0,
+                "rows_deleted": 0,
+                "db_requests": 0,
+                "bytes_written": 0,
+                "mb_written": 0.0,
+                "est_ru_used": 0,
+                "ru_limit": ru_limit,
+                "ru_remaining": ru_limit,
+            },
+        }
+        if not cls.is_configured():
+            return empty_payload
+
+        cls.init_schema()
+
+        def _op(conn):
+            with conn.cursor() as cur:
+                cur.execute("""
+                SELECT
+                    COUNT(*),
+                    COALESCE(SUM(
+                        LENGTH(COALESCE(channel,'')) + LENGTH(COALESCE(seller_name,'')) +
+                        LENGTH(COALESCE(return_date,'')) + LENGTH(COALESCE(return_id,'')) +
+                        LENGTH(COALESCE(mp_date,'')) + LENGTH(COALESCE(days_left,'')) +
+                        LENGTH(COALESCE(invoice_no,'')) + LENGTH(COALESCE(order_id,'')) +
+                        LENGTH(COALESCE(item_sku,'')) + LENGTH(COALESCE(amt,'')) +
+                        LENGTH(COALESCE(tracking_number,'')) + LENGTH(COALESCE(courier,'')) +
+                        LENGTH(COALESCE(platform_status,'')) + LENGTH(COALESCE(status,'')) +
+                        LENGTH(COALESCE(last_location,'')) + LENGTH(COALESCE(timestamp_val,'')) +
+                        LENGTH(COALESCE(last_sync,'')) + LENGTH(COALESCE(screenshot,'')) +
+                        LENGTH(COALESCE(events_json,'')) + LENGTH(COALESCE(batch_id,'')) + 220
+                    ), 0)
+                FROM tidb_shipments;
+                """)
+                s_row = cur.fetchone()
+                total_rows = int(s_row[0] or 0)
+                used_bytes = int(s_row[1] or 0)
+
+                cur.execute("""
+                SELECT rows_written, rows_read, rows_deleted, db_requests, bytes_written
+                FROM tidb_monthly_usage
+                WHERE usage_month = %s
+                LIMIT 1;
+                """, (month_key,))
+                u_row = cur.fetchone()
+                return total_rows, used_bytes, u_row
+
+        total_rows, used_bytes, u_row = cls._run(_op)
+        used_mb = round(used_bytes / (1024 ** 2), 3)
+        used_gib = round(used_bytes / (1024 ** 3), 5)
+        remaining_gib = round(max(0.0, limit_gib - (used_bytes / (1024 ** 3))), 4)
+        used_pct = round(min(100.0, (used_bytes / limit_bytes) * 100.0), 4)
+
+        rows_written = int(u_row[0] or 0) if u_row else 0
+        rows_read = int(u_row[1] or 0) if u_row else 0
+        rows_deleted = int(u_row[2] or 0) if u_row else 0
+        db_requests = int(u_row[3] or 0) if u_row else 0
+        bytes_written = int(u_row[4] or 0) if u_row else 0
+        mb_written = round(bytes_written / (1024 ** 2), 3)
+        est_ru_used = max(db_requests, rows_written * 2 + (rows_read // 20) + rows_deleted)
+        ru_remaining = max(0, ru_limit - est_ru_used)
+
+        cloud_summary = cls._fetch_cloud_api_summary(force_refresh=force_refresh)
+
+        return {
+            "tidb_enabled": True,
+            "cloud_api_enabled": bool(cloud_summary.get("enabled")),
+            "cluster": cloud_summary.get("cluster"),
+            "billing": cloud_summary.get("billing"),
+            "storage": {
+                "limit_gib": limit_gib,
+                "used_bytes": used_bytes,
+                "used_mb": used_mb,
+                "used_gib": used_gib,
+                "remaining_gib": remaining_gib,
+                "used_pct": used_pct,
+                "total_saved_rows": total_rows,
+            },
+            "usage": {
+                "usage_month": month_key,
+                "rows_written": rows_written,
+                "rows_read": rows_read,
+                "rows_deleted": rows_deleted,
+                "db_requests": db_requests,
+                "bytes_written": bytes_written,
+                "mb_written": mb_written,
+                "est_ru_used": est_ru_used,
+                "ru_limit": ru_limit,
+                "ru_remaining": ru_remaining,
+            },
         }

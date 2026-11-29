@@ -2193,3 +2193,12 @@ async def tidb_monthly_cleanup(request: Request, secret: Optional[str] = None):
         return {"status": "ok", **res}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"TiDB cleanup error: {str(e)}")
+
+
+@app.get('/api/db/stats')
+async def tidb_quota_and_usage(refresh: bool = False):
+    """Return TiDB 50 GiB storage usage/remaining space, monthly write counts, and TiDB Cloud cluster/billing status."""
+    try:
+        return await asyncio.to_thread(TiDBService.get_quota_and_usage_stats, refresh)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"TiDB stats error: {str(e)}")

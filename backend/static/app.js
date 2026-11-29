@@ -52,6 +52,26 @@ document.addEventListener('DOMContentLoaded', () => {
     const univTableBody = document.getElementById('univ-table-body');
     const univModalClose = document.getElementById('univ-modal-close');
 
+    // TiDB Quota & Usage Pill + Modal Elements
+    const tidbQuotaPill = document.getElementById('tidb-quota-pill');
+    const statTidbSpace = document.getElementById('stat-tidb-space');
+    const statTidbWrites = document.getElementById('stat-tidb-writes');
+    const tidbUsageModal = document.getElementById('tidb-usage-modal');
+    const tidbModalClose = document.getElementById('tidb-modal-close');
+    const tidbModalRefreshBtn = document.getElementById('tidb-modal-refresh-btn');
+    const tidbClusterSubtitle = document.getElementById('tidb-cluster-subtitle');
+    const tidbUsedLabel = document.getElementById('tidb-used-label');
+    const tidbLeftLabel = document.getElementById('tidb-left-label');
+    const tidbStorageBar = document.getElementById('tidb-storage-bar');
+    const tidbTotalRows = document.getElementById('tidb-total-rows');
+    const tidbBillCost = document.getElementById('tidb-bill-cost');
+    const tidbRowsWritten = document.getElementById('tidb-rows-written');
+    const tidbMbWritten = document.getElementById('tidb-mb-written');
+    const tidbRowsRead = document.getElementById('tidb-rows-read');
+    const tidbRowsDeleted = document.getElementById('tidb-rows-deleted');
+    const tidbDbRequests = document.getElementById('tidb-db-requests');
+    const tidbEstRu = document.getElementById('tidb-est-ru');
+
     // Bulk Tracking Mode Toggle Elements
     const screenshotToggle = document.getElementById('screenshot-toggle');
     const modeToggleLabel = document.getElementById('mode-toggle-label');
@@ -1321,6 +1341,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 saveSessionState(true);
                 if (typeof loadCalendarDates === 'function') {
                     loadCalendarDates(true);
+                }
+                if (typeof loadTidbQuotaStats === 'function') {
+                    loadTidbQuotaStats(false);
                 }
                 setTimeout(() => {
                     showSyncCompletedModal();
@@ -2841,6 +2864,98 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // --- TiDB Quota & Usage Stats Pill + Modal ---
+    function formatCompactNumber(n) {
+        const num = Number(n || 0);
+        if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(2)}M`;
+        if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+        return String(num);
+    }
+
+    async function loadTidbQuotaStats(forceRefresh = false) {
+        if (!tidbQuotaPill) return;
+        try {
+            const url = forceRefresh ? '/api/db/stats?refresh=true' : '/api/db/stats';
+            const res = await fetch(url);
+            if (!res.ok) return;
+            const data = await res.json();
+            if (!data.tidb_enabled) {
+                tidbQuotaPill.style.display = 'none';
+                return;
+            }
+            tidbQuotaPill.style.display = 'inline-flex';
+            const st = data.storage || {};
+            const us = data.usage || {};
+            const cl = data.cluster;
+            const bl = data.billing;
+
+            const remGib = Number(st.remaining_gib ?? 50).toFixed(2);
+            if (statTidbSpace) statTidbSpace.textContent = `${remGib} GiB`;
+            if (statTidbWrites) statTidbWrites.textContent = formatCompactNumber(us.rows_written || 0);
+
+            if (tidbClusterSubtitle) {
+                if (cl) {
+                    tidbClusterSubtitle.textContent = `${cl.display_name || 'TiDB'} • ${cl.service_plan || 'Starter'} • ${cl.state || 'ACTIVE'}${cl.region ? ' • ' + cl.region : ''}`;
+                } else {
+                    tidbClusterSubtitle.textContent = 'TiDB Starter PostgreSQL • Connected';
+                }
+            }
+
+            if (tidbUsedLabel) {
+                const usedMb = Number(st.used_mb || 0);
+                tidbUsedLabel.textContent = usedMb >= 1024
+                    ? `${(usedMb / 1024).toFixed(2)} GiB`
+                    : `${usedMb.toFixed(2)} MB`;
+            }
+            if (tidbLeftLabel) tidbLeftLabel.textContent = `${remGib} GiB Free`;
+            if (tidbStorageBar) {
+                const pct = Math.max(0, Math.min(100, Number(st.used_pct || 0)));
+                tidbStorageBar.style.width = `${pct > 0 && pct < 1 ? 1 : pct}%`;
+            }
+            if (tidbTotalRows) tidbTotalRows.textContent = (st.total_saved_rows || 0).toLocaleString();
+            if (tidbBillCost) {
+                const total = bl ? Number(bl.running_total ?? bl.total_cost ?? 0).toFixed(2) : '0.00';
+                tidbBillCost.textContent = `$${total}`;
+            }
+
+            document.querySelectorAll('.tidb-month-lbl').forEach(el => {
+                el.textContent = us.usage_month || '-';
+            });
+            if (tidbRowsWritten) tidbRowsWritten.textContent = (us.rows_written || 0).toLocaleString();
+            if (tidbMbWritten) tidbMbWritten.textContent = `${Number(us.mb_written || 0).toFixed(2)} MB`;
+            if (tidbRowsRead) tidbRowsRead.textContent = (us.rows_read || 0).toLocaleString();
+            if (tidbRowsDeleted) tidbRowsDeleted.textContent = (us.rows_deleted || 0).toLocaleString();
+            if (tidbDbRequests) tidbDbRequests.textContent = (us.db_requests || 0).toLocaleString();
+            if (tidbEstRu) tidbEstRu.textContent = `${formatCompactNumber(us.est_ru_used || 0)} / 500M`;
+        } catch (e) {
+            console.warn('TiDB stats load skipped:', e);
+        }
+    }
+
+    if (tidbQuotaPill && tidbUsageModal) {
+        tidbQuotaPill.addEventListener('click', () => {
+            tidbUsageModal.style.display = 'flex';
+            loadTidbQuotaStats(false);
+        });
+    }
+    if (tidbModalClose && tidbUsageModal) {
+        tidbModalClose.addEventListener('click', () => {
+            tidbUsageModal.style.display = 'none';
+        });
+        tidbUsageModal.addEventListener('click', (e) => {
+            if (e.target === tidbUsageModal) tidbUsageModal.style.display = 'none';
+        });
+    }
+    if (tidbModalRefreshBtn) {
+        tidbModalRefreshBtn.addEventListener('click', async () => {
+            tidbModalRefreshBtn.disabled = true;
+            tidbModalRefreshBtn.textContent = 'Refreshing...';
+            await loadTidbQuotaStats(true);
+            tidbModalRefreshBtn.disabled = false;
+            tidbModalRefreshBtn.textContent = 'Refresh';
+        });
+    }
+
     // --- Quick Track Single AWB Handler ---
     const quickAwbInput = document.getElementById('quick-awb-input');
     const quickCourierSelect = document.getElementById('quick-courier-select');
@@ -3412,6 +3527,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // Load data for this user
             resetUploadSection();
+            loadTidbQuotaStats(false);
             const hasSession = await restoreSessionState();
             if (!hasSession) {
                 await loadLatestData();
@@ -3571,6 +3687,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Initialize State on Page Load (check authentication first)
     updateAuthUI();
     if (currentUser) {
+        loadTidbQuotaStats(false);
         restoreSessionState().then(hasSession => {
             if (!hasSession) {
                 loadLatestData();

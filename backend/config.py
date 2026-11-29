@@ -9,9 +9,12 @@ try:
 except Exception:
     pass
 
-# TiDB PostgreSQL Connection & Scheduled Cleanup Secret
+# TiDB PostgreSQL Connection, Management API Keys & Scheduled Cleanup Secret
 TIDB_DATABASE_URL = os.environ.get("TIDB_DATABASE_URL", "").strip()
 CLEANUP_SECRET = os.environ.get("CLEANUP_SECRET", "bc_tidb_cleanup_2026_x9k4m2").strip()
+TIDB_PUBLIC_KEY = os.environ.get("TIDB_PUBLIC_KEY", "").strip()
+TIDB_PRIVATE_KEY = os.environ.get("TIDB_PRIVATE_KEY", "").strip()
+TIDB_CLUSTER_ID = os.environ.get("TIDB_CLUSTER_ID", "").strip()
 
 # Secret key for session/token verification
 SECRET_KEY = os.environ.get("TRACKSHIP_SECRET_KEY", "brandcentral_secret_key_2026_safe")

@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="/static/style.css?v=3.6.1">
+    <link rel="stylesheet" href="/static/style.css?v=3.6.2">
     <!-- Lucide Icons CDN -->
     <script src="https://unpkg.com/lucide@latest"></script>
 </head>
@@ -50,6 +50,13 @@
                 <div class="header-stat">
                     <span class="stat-lbl text-api">API Hits:</span>
                     <span class="stat-val text-api" id="stat-api">0</span>
+                </div>
+                <div class="header-stat header-tidb-pill" id="tidb-quota-pill" title="Click for TiDB 50 GiB storage & monthly writes details">
+                    <span class="stat-lbl text-tidb">TiDB Free:</span>
+                    <span class="stat-val text-tidb" id="stat-tidb-space">50 GiB</span>
+                    <span class="tidb-mini-sep">&bull;</span>
+                    <span class="stat-lbl text-tidb">Writes:</span>
+                    <span class="stat-val text-tidb" id="stat-tidb-writes">0</span>
                 </div>
 
                 <!-- Live Tracking ETA Section (Visible during sync in pehle wali patti) -->
@@ -812,7 +819,70 @@
         </div>
     </div>
 
+    <!-- TiDB Quota & Usage Modal -->
+    <div id="tidb-usage-modal" class="modal-overlay" style="display: none; z-index: 10001;">
+        <div class="modal-content tidb-usage-card">
+            <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 16px;">
+                <div>
+                    <h3 style="margin: 0; font-size: 1.1rem; color: #0f172a; font-weight: 700;">
+                        TiDB Cloud Storage &amp; Write Usage
+                    </h3>
+                    <span id="tidb-cluster-subtitle" style="font-size: 0.82rem; color: #64748b;">Connecting to TiDB Cloud...</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <button type="button" id="tidb-modal-refresh-btn" class="btn btn-secondary" style="padding: 5px 12px; font-size: 0.78rem;">Refresh</button>
+                    <button type="button" id="tidb-modal-close" class="modal-close-btn" style="background: none; border: none; font-size: 1.4rem; cursor: pointer; color: #64748b;">&times;</button>
+                </div>
+            </div>
+
+            <div class="tidb-storage-box">
+                <div style="display: flex; justify-content: space-between; font-size: 0.86rem; font-weight: 600; color: #0f172a; margin-bottom: 6px;">
+                    <span>Row Storage (<span id="tidb-used-label">0 MB</span> used of 50 GiB)</span>
+                    <span id="tidb-left-label" style="color: #059669;">50.00 GiB Free</span>
+                </div>
+                <div class="tidb-bar-track">
+                    <div class="tidb-bar-fill" id="tidb-storage-bar" style="width: 0%;"></div>
+                </div>
+                <div style="display: flex; justify-content: space-between; font-size: 0.76rem; color: #64748b; margin-top: 6px;">
+                    <span>Saved Rows in DB: <strong id="tidb-total-rows">0</strong></span>
+                    <span>Monthly Bill: <strong id="tidb-bill-cost">$0.00</strong></span>
+                </div>
+            </div>
+
+            <div class="tidb-metrics-grid">
+                <div class="tidb-metric-tile">
+                    <span class="tidb-tile-lbl">Rows Written (<span class="tidb-month-lbl">-</span>)</span>
+                    <strong class="tidb-tile-val" id="tidb-rows-written">0</strong>
+                </div>
+                <div class="tidb-metric-tile">
+                    <span class="tidb-tile-lbl">Data Written</span>
+                    <strong class="tidb-tile-val" id="tidb-mb-written">0 MB</strong>
+                </div>
+                <div class="tidb-metric-tile">
+                    <span class="tidb-tile-lbl">Rows Read</span>
+                    <strong class="tidb-tile-val" id="tidb-rows-read">0</strong>
+                </div>
+                <div class="tidb-metric-tile">
+                    <span class="tidb-tile-lbl">Rows Deleted (Cleanup)</span>
+                    <strong class="tidb-tile-val" id="tidb-rows-deleted">0</strong>
+                </div>
+                <div class="tidb-metric-tile">
+                    <span class="tidb-tile-lbl">DB Queries</span>
+                    <strong class="tidb-tile-val" id="tidb-db-requests">0</strong>
+                </div>
+                <div class="tidb-metric-tile">
+                    <span class="tidb-tile-lbl">Est. RUs Used / 500M</span>
+                    <strong class="tidb-tile-val" id="tidb-est-ru">0</strong>
+                </div>
+            </div>
+
+            <p style="font-size: 0.74rem; color: #64748b; margin: 12px 0 0 0; line-height: 1.4;">
+                Cluster status &amp; billing come live from TiDB Cloud API; storage size &amp; monthly writes are tracked directly in TiDB.
+            </p>
+        </div>
+    </div>
+
     <!-- Script -->
-    <script src="/static/app.js?v=3.6.0"></script>
+    <script src="/static/app.js?v=3.6.2"></script>
 </body>
 </html>
