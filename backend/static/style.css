@@ -73,6 +73,9 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    row-gap: 10px;
+    column-gap: 12px;
     padding: 12px 24px;
     background: var(--card-bg);
     border: 1px solid var(--card-border);
@@ -310,7 +313,8 @@ body {
 .header-actions {
     display: flex;
     align-items: center;
-    gap: 16px;
+    flex-wrap: wrap;
+    gap: 10px 14px;
 }
 
 .server-status {
@@ -3039,6 +3043,8 @@ input:checked + .slider:before {
 }
 
 .universal-search-box .search-icon {
+    position: static;
+    left: auto;
     width: 15px;
     height: 15px;
     color: #4f46e5;
