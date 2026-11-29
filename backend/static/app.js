@@ -1867,6 +1867,57 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    // Custom Glass Dropdown Initializer
+    function initCustomGlassDropdown(triggerId, menuId, selectId, labelId) {
+        const trigger = document.getElementById(triggerId);
+        const menu = document.getElementById(menuId);
+        const select = document.getElementById(selectId);
+        const label = document.getElementById(labelId);
+        if (!trigger || !menu || !select || !label) return;
+
+        trigger.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const isOpen = menu.style.display !== 'none';
+            // Close all dropdowns
+            document.querySelectorAll('.glass-dropdown-menu').forEach(m => m.style.display = 'none');
+            document.querySelectorAll('.glass-dropdown-trigger').forEach(t => t.classList.remove('open'));
+            const calPopover = document.getElementById('custom-cal-popover');
+            if (calPopover) calPopover.style.display = 'none';
+
+            if (!isOpen) {
+                menu.style.display = 'block';
+                trigger.classList.add('open');
+                if (window.lucide) lucide.createIcons();
+            }
+        });
+
+        menu.querySelectorAll('.glass-dropdown-item').forEach(item => {
+            item.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const val = item.getAttribute('data-value');
+                select.value = val;
+                const textSpan = item.querySelector('span:last-child');
+                if (textSpan) label.textContent = textSpan.textContent;
+                menu.querySelectorAll('.glass-dropdown-item').forEach(i => i.classList.remove('active'));
+                item.classList.add('active');
+                menu.style.display = 'none';
+                trigger.classList.remove('open');
+                select.dispatchEvent(new Event('change'));
+            });
+        });
+    }
+
+    initCustomGlassDropdown('trigger-filter-courier', 'menu-filter-courier', 'filter-courier', 'label-filter-courier');
+    initCustomGlassDropdown('trigger-filter-status', 'menu-filter-status', 'filter-status', 'label-filter-status');
+
+    // Close on outside click
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('.custom-glass-dropdown')) {
+            document.querySelectorAll('.glass-dropdown-menu').forEach(m => m.style.display = 'none');
+            document.querySelectorAll('.glass-dropdown-trigger').forEach(t => t.classList.remove('open'));
+        }
+    });
+
     function applyFilters(resetPage = true) {
         const query = searchInput.value.toLowerCase().trim();
         const courier = filterCourier.value;

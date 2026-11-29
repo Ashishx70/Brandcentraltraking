@@ -503,23 +503,25 @@ body {
 .buttons-group {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 4.5px;
     flex-wrap: wrap;
 }
 
 .buttons-group .btn {
-    padding: 4px 9px;
-    font-size: 0.76rem;
-    gap: 4px;
-    border-radius: 6px;
-    line-height: 1.2;
+    padding: 5.5px 9.5px;
+    font-size: 0.79rem;
+    gap: 4.5px;
+    border-radius: 7px;
+    line-height: 1.25;
     white-space: nowrap;
+    height: 29px;
+    box-sizing: border-box;
 }
 
 .buttons-group .btn svg,
 .buttons-group .btn [data-lucide] {
-    width: 12.5px;
-    height: 12.5px;
+    width: 13.5px;
+    height: 13.5px;
 }
 
 /* Mode Toggle Container */
@@ -529,11 +531,13 @@ body {
     gap: 5px;
     background: #f8fafc;
     border: 1px solid var(--card-border);
-    padding: 2px 7px;
+    padding: 3px 7px;
     border-radius: 50px;
     cursor: pointer;
     user-select: none;
     transition: var(--transition-smooth);
+    height: 29px;
+    box-sizing: border-box;
 }
 
 .mode-toggle-container:hover {
@@ -750,7 +754,120 @@ input:checked + .slider:before {
 
 .filter-dropdowns {
     display: flex;
+    align-items: center;
     gap: 8px;
+}
+
+.custom-glass-dropdown {
+    position: relative;
+    display: inline-block;
+}
+
+.glass-dropdown-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5.5px 12px;
+    height: 31px;
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.12) 0%, rgba(79, 70, 229, 0.06) 100%);
+    border: 1px solid rgba(99, 102, 241, 0.35);
+    border-radius: 8px;
+    color: #1e1b4b;
+    font-size: 0.81rem;
+    font-weight: 600;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 2px 6px rgba(79, 70, 229, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    transition: all 0.2s ease;
+    white-space: nowrap;
+    box-sizing: border-box;
+}
+
+.glass-dropdown-trigger:hover {
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.22) 0%, rgba(79, 70, 229, 0.14) 100%);
+    border-color: rgba(99, 102, 241, 0.55);
+    color: #312e81;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.glass-dropdown-trigger.open {
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.25) 0%, rgba(79, 70, 229, 0.18) 100%);
+    border-color: rgba(99, 102, 241, 0.6);
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.2);
+}
+
+.dropdown-trigger-content {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.dropdown-trigger-icon {
+    width: 14px;
+    height: 14px;
+    color: #6366f1;
+}
+
+.dropdown-caret {
+    width: 13px;
+    height: 13px;
+    color: #6366f1;
+    transition: transform 0.2s ease;
+}
+
+.glass-dropdown-trigger.open .dropdown-caret {
+    transform: rotate(180deg);
+}
+
+.glass-dropdown-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    min-width: 180px;
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid rgba(99, 102, 241, 0.32);
+    border-radius: 12px;
+    box-shadow: 0 20px 42px -8px rgba(79, 70, 229, 0.24), 0 0 0 1px rgba(255, 255, 255, 0.9) inset;
+    padding: 6px;
+    z-index: 9600;
+}
+
+.glass-dropdown-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    font-size: 0.80rem;
+    font-weight: 600;
+    color: #334155;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    user-select: none;
+}
+
+.glass-dropdown-item:hover {
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.14) 0%, rgba(79, 70, 229, 0.08) 100%);
+    color: #4338ca;
+    transform: translateX(2px);
+}
+
+.glass-dropdown-item.active {
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.22) 0%, rgba(79, 70, 229, 0.12) 100%);
+    color: #312e81;
+    font-weight: 700;
+}
+
+.dropdown-item-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
 }
 
 .filter-dropdowns select {
@@ -2809,26 +2926,35 @@ input:checked + .slider:before {
 .login-submit-btn {
     margin-top: 6px;
     width: 100%;
-    padding: 12px;
-    background: linear-gradient(135deg, #4f46e5 0%, #3730a3 100%);
-    color: #ffffff;
-    border: none;
+    padding: 11px;
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.16) 0%, rgba(79, 70, 229, 0.09) 100%);
+    color: #4f46e5;
+    border: 1px solid rgba(99, 102, 241, 0.38);
     border-radius: 10px;
-    font-size: 1rem;
-    font-weight: 600;
+    font-size: 0.98rem;
+    font-weight: 700;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 8px;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.9);
     transition: all 0.2s ease;
-    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
 }
 
 .login-submit-btn:hover {
-    background: linear-gradient(135deg, #4338ca 0%, #312e81 100%);
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.26) 0%, rgba(79, 70, 229, 0.17) 100%);
+    border-color: rgba(99, 102, 241, 0.6);
+    color: #3730a3;
     transform: translateY(-1px);
-    box-shadow: 0 6px 16px rgba(79, 70, 229, 0.4);
+    box-shadow: 0 6px 20px rgba(79, 70, 229, 0.22), inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.login-submit-btn:active {
+    transform: translateY(0);
+    box-shadow: 0 2px 6px rgba(79, 70, 229, 0.15), inset 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 /* Department Selection Tabs */
@@ -3110,21 +3236,27 @@ input:checked + .slider:before {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 7px 12px;
-    background: #ffffff;
-    border: 1px solid #cbd5e1;
+    padding: 6px 12px;
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.12) 0%, rgba(79, 70, 229, 0.06) 100%);
+    border: 1px solid rgba(99, 102, 241, 0.35);
     border-radius: 9px;
-    color: #0f172a;
+    color: #1e1b4b;
     font-size: 0.83rem;
     font-weight: 600;
     cursor: pointer;
-    transition: all 0.15s ease;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 2px 6px rgba(79, 70, 229, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    transition: all 0.2s ease;
     white-space: nowrap;
 }
 
 .cal-trigger-btn:hover {
-    border-color: #4f46e5;
-    background: #f8fafc;
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.22) 0%, rgba(79, 70, 229, 0.14) 100%);
+    border-color: rgba(99, 102, 241, 0.55);
+    color: #312e81;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 .cal-trigger-btn svg {
@@ -3136,19 +3268,21 @@ input:checked + .slider:before {
 .cal-trigger-btn .cal-caret {
     width: 14px;
     height: 14px;
-    color: #64748b;
+    color: #6366f1;
 }
 
 .custom-cal-popover {
     position: absolute;
     top: calc(100% + 8px);
     right: 0;
-    width: 316px;
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 14px;
-    box-shadow: 0 18px 36px -8px rgba(15, 23, 42, 0.22);
-    padding: 14px;
+    width: 326px;
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    border: 1px solid rgba(99, 102, 241, 0.32);
+    border-radius: 16px;
+    box-shadow: 0 24px 48px -10px rgba(79, 70, 229, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.9) inset;
+    padding: 15px;
     z-index: 9500;
 }
 
@@ -3161,22 +3295,27 @@ input:checked + .slider:before {
 
 .cal-preset-btn {
     padding: 5px 6px;
-    border: 1px solid #e2e8f0;
-    background: #f8fafc;
-    color: #334155;
-    border-radius: 7px;
+    border: 1px solid rgba(99, 102, 241, 0.22);
+    background: rgba(248, 250, 252, 0.7);
+    color: #4338ca;
+    border-radius: 8px;
     font-size: 0.74rem;
-    font-weight: 600;
+    font-weight: 700;
     cursor: pointer;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    box-shadow: 0 1px 3px rgba(79, 70, 229, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
     transition: all 0.15s ease;
     text-align: center;
 }
 
 .cal-preset-btn:hover,
 .cal-preset-btn.active {
-    background: #eef2ff;
-    border-color: #6366f1;
-    color: #4338ca;
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.22) 0%, rgba(139, 92, 246, 0.14) 100%);
+    border-color: rgba(99, 102, 241, 0.55);
+    color: #3730a3;
+    box-shadow: 0 2px 8px rgba(99, 102, 241, 0.18), inset 0 1px 0 rgba(255, 255, 255, 1);
+    transform: translateY(-1px);
 }
 
 .cal-header {
@@ -3188,17 +3327,20 @@ input:checked + .slider:before {
 
 .cal-month-label {
     font-size: 0.92rem;
-    font-weight: 700;
-    color: #0f172a;
+    font-weight: 800;
+    color: #1e1b4b;
+    background: linear-gradient(135deg, #1e1b4b 0%, #4338ca 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
 }
 
 .cal-nav-btn {
     width: 28px;
     height: 28px;
-    border: 1px solid #e2e8f0;
-    background: #ffffff;
+    border: 1px solid rgba(99, 102, 241, 0.28);
+    background: rgba(255, 255, 255, 0.75);
     border-radius: 8px;
-    color: #334155;
+    color: #4f46e5;
     font-size: 1rem;
     font-weight: 700;
     line-height: 1;
@@ -3206,21 +3348,29 @@ input:checked + .slider:before {
     display: flex;
     align-items: center;
     justify-content: center;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    box-shadow: 0 1px 3px rgba(79, 70, 229, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    transition: all 0.15s ease;
 }
 
 .cal-nav-btn:hover {
-    background: #f1f5f9;
-    color: #0f172a;
+    background: rgba(99, 102, 241, 0.18);
+    border-color: rgba(99, 102, 241, 0.5);
+    color: #312e81;
+    transform: scale(1.05);
 }
 
 .cal-weekdays {
     display: grid;
     grid-template-columns: repeat(7, 1fr);
     text-align: center;
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: #64748b;
+    font-size: 0.73rem;
+    font-weight: 800;
+    color: #6366f1;
     margin-bottom: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
 }
 
 .cal-days-grid {
@@ -3232,17 +3382,17 @@ input:checked + .slider:before {
 .cal-day {
     position: relative;
     height: 34px;
-    border: none;
+    border: 1px solid transparent;
     background: transparent;
     border-radius: 8px;
     font-size: 0.82rem;
-    font-weight: 500;
+    font-weight: 600;
     color: #1e293b;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: all 0.12s ease;
+    transition: all 0.15s ease;
 }
 
 .cal-day.empty {
@@ -3251,12 +3401,17 @@ input:checked + .slider:before {
 }
 
 .cal-day:not(.empty):hover {
-    background: #f1f5f9;
+    background: rgba(99, 102, 241, 0.14);
+    border-color: rgba(99, 102, 241, 0.3);
+    color: #3730a3;
+    transform: scale(1.04);
 }
 
 .cal-day.is-today {
-    border: 1px solid #6366f1;
-    font-weight: 700;
+    border: 1.5px solid #6366f1;
+    background: rgba(99, 102, 241, 0.08);
+    color: #4338ca;
+    font-weight: 800;
 }
 
 .cal-day.has-data::after {
@@ -3265,26 +3420,30 @@ input:checked + .slider:before {
     bottom: 3px;
     left: 50%;
     transform: translateX(-50%);
-    width: 4px;
-    height: 4px;
+    width: 5px;
+    height: 5px;
     border-radius: 50%;
     background: #10b981;
+    box-shadow: 0 0 6px rgba(16, 185, 129, 0.85);
 }
 
 .cal-day.in-range {
-    background: #e0e7ff;
+    background: rgba(99, 102, 241, 0.16);
     color: #3730a3;
-    border-radius: 4px;
+    border-radius: 6px;
 }
 
 .cal-day.selected {
-    background: #4f46e5 !important;
+    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%) !important;
     color: #ffffff !important;
-    font-weight: 700;
+    font-weight: 800;
+    border-radius: 8px;
+    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.45);
 }
 
 .cal-day.selected.has-data::after {
-    background: #ffffff;
+    background: #34d399;
+    box-shadow: 0 0 6px #34d399;
 }
 
 .cal-footer {
@@ -3293,13 +3452,24 @@ input:checked + .slider:before {
     justify-content: space-between;
     margin-top: 12px;
     padding-top: 10px;
-    border-top: 1px solid #f1f5f9;
+    border-top: 1px solid rgba(99, 102, 241, 0.15);
 }
 
 .cal-range-info {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    font-size: 0.74rem;
+    color: #6366f1;
+    background: rgba(99, 102, 241, 0.08);
+    padding: 5px 9px;
+    border-radius: 8px;
+    border: 1px solid rgba(99, 102, 241, 0.2);
+}
+
+.cal-range-info strong {
+    color: #1e1b4b;
+}
     font-size: 0.74rem;
     color: #64748b;
 }
