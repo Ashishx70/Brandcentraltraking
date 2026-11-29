@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="/static/style.css?v=3.8.2">
+    <link rel="stylesheet" href="/static/style.css?v=3.8.3">
     <!-- Lucide Icons CDN -->
     <script src="https://unpkg.com/lucide@latest"></script>
 </head>
@@ -289,9 +289,14 @@
         <main class="dashboard-main">
             <section class="dashboard-card results-card" id="results-panel">
                 <div class="results-header">
-                    <div>
-                        <h2>Shipment Directory</h2>
-                        <p class="card-subtitle">Manage and search your scanned tracking status</p>
+                    <div class="results-title-group">
+                        <div class="results-icon-badge">
+                            <i data-lucide="package-search"></i>
+                        </div>
+                        <div>
+                            <h2>Shipment Directory</h2>
+                            <p class="card-subtitle">Manage and search your scanned tracking status</p>
+                        </div>
                     </div>
                     
                     <!-- Unified Search & Filter Bar -->
@@ -951,6 +956,6 @@
     </div>
 
     <!-- Script -->
-    <script src="/static/app.js?v=3.8.2"></script>
+    <script src="/static/app.js?v=3.8.3"></script>
 </body>
 </html>
