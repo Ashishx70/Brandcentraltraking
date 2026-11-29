@@ -347,10 +347,13 @@ class TiDBService:
             """
             with conn.cursor() as cur:
                 execute_values(cur, sql, vals, page_size=200)
-                approx_bytes = sum(sum(len(str(c)) for c in v) + 90 for v in vals)
-                cls._record_usage(cur, rows_written=len(vals), db_requests=1, bytes_written=approx_bytes)
+                updated_cnt = int(cur.rowcount or 0)
+                if updated_cnt > 0:
+                    approx_bytes = sum(sum(len(str(c)) for c in v) + 90 for v in vals)
+                    cls._record_usage(cur, rows_written=len(vals), db_requests=1, bytes_written=approx_bytes)
+                return updated_cnt
 
-        cls._run(_op)
+        return cls._run(_op) or 0
 
     @classmethod
     def get_available_dates(cls, module: str = "all") -> dict:

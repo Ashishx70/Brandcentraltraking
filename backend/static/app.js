@@ -44,7 +44,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const calFromLabel = document.getElementById('cal-from-label');
     const calToLabel = document.getElementById('cal-to-label');
     const calApplyBtn = document.getElementById('cal-apply-btn');
-    const univSearchInput = document.getElementById('universal-search-input');
     const univSearchBtn = document.getElementById('universal-search-btn');
     const univModal = document.getElementById('universal-history-modal');
     const univAwbTitle = document.getElementById('univ-awb-title');
@@ -765,7 +764,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 body: JSON.stringify({
                     task_id: state.taskId,
                     shipments: state.shipments,
-                    capture_screenshot: !!state.captureScreenshot
+                    capture_screenshot: !!state.captureScreenshot,
+                    module: getCurrentModule()
                 })
             });
 
@@ -838,7 +838,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         task_id: state.taskId,
                         shipments: state.shipments,
                         capture_screenshot: !!state.captureScreenshot,
-                        selected_tracking_numbers: targetAwbs
+                        selected_tracking_numbers: targetAwbs,
+                        module: getCurrentModule()
                     })
                 });
 
@@ -920,7 +921,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         task_id: state.taskId,
                         shipments: state.shipments,
                         capture_screenshot: !!state.captureScreenshot,
-                        selected_tracking_numbers: selectedList
+                        selected_tracking_numbers: selectedList,
+                        module: getCurrentModule()
                     })
                 });
 
@@ -1043,7 +1045,8 @@ document.addEventListener('DOMContentLoaded', () => {
                             selected_tracking_numbers: remainingAwbs,
                             is_resume: true,
                             completed_offset: completedOffset,
-                            grand_total: grandTotal
+                            grand_total: grandTotal,
+                            module: getCurrentModule()
                         })
                     });
 
@@ -1274,7 +1277,8 @@ document.addEventListener('DOMContentLoaded', () => {
                             task_id: state.taskId,
                             shipments: state.shipments,
                             capture_screenshot: !!state.captureScreenshot,
-                            selected_tracking_numbers: recoverSelected
+                            selected_tracking_numbers: recoverSelected,
+                            module: getCurrentModule()
                         })
                     });
                     if (state.isTracking) {
@@ -1523,6 +1527,7 @@ document.addEventListener('DOMContentLoaded', () => {
             amt: currentItem ? currentItem.amt : '',
             platform_status: currentItem ? currentItem.platform_status : '',
             batch_id: (currentItem && currentItem.batch_id) ? currentItem.batch_id : (state.taskId || ''),
+            module: getCurrentModule(),
             capture_screenshot: !!state.captureScreenshot
         };
         console.log(`%c[AWB REQUEST SYNC] >>> ${courier} | ${trackingNumber}`, 'color: #2563eb; font-weight: bold; font-size: 12px;', reqPayload);
@@ -1602,6 +1607,7 @@ document.addEventListener('DOMContentLoaded', () => {
             amt: currentItem ? currentItem.amt : '',
             platform_status: currentItem ? currentItem.platform_status : '',
             batch_id: (currentItem && currentItem.batch_id) ? currentItem.batch_id : (state.taskId || ''),
+            module: getCurrentModule(),
             capture_screenshot: true // ALWAYS capture official screenshot
         };
         console.log(`%c[CAMERA SCREENSHOT CAPTURE] >>> ${courier} | ${trackingNumber}`, 'color: #2563eb; font-weight: bold; font-size: 12px;', reqPayload);
@@ -2786,9 +2792,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function performUniversalSearch() {
-        const q = (univSearchInput ? univSearchInput.value : '').trim();
+        const q = (searchInput ? searchInput.value : '').trim();
         if (!q) {
-            showAlert('Please enter an AWB number to search across all saved dates.', 'warning', 'Empty Search');
+            showAlert('Please enter an AWB number in the search bar to search across all saved dates.', 'warning', 'Empty Search');
             return;
         }
         if (!univModal || !univTableBody) return;
@@ -2855,8 +2861,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (univSearchBtn) {
         univSearchBtn.addEventListener('click', performUniversalSearch);
     }
-    if (univSearchInput) {
-        univSearchInput.addEventListener('keydown', (e) => {
+    if (searchInput) {
+        searchInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
                 e.preventDefault();
                 performUniversalSearch();

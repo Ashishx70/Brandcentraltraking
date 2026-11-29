@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="/static/style.css?v=3.6.2">
+    <link rel="stylesheet" href="/static/style.css?v=3.6.3">
     <!-- Lucide Icons CDN -->
     <script src="https://unpkg.com/lucide@latest"></script>
 </head>
@@ -284,16 +284,14 @@
                         <p class="card-subtitle">Manage and search your scanned tracking status</p>
                     </div>
                     
-                    <!-- Search and Filter Bar -->
+                    <!-- Unified Search & Filter Bar -->
                     <div class="filters-bar">
-                        <div class="universal-search-box" title="Search AWB across all saved dates in TiDB">
-                            <i data-lucide="database" class="search-icon"></i>
-                            <input type="text" id="universal-search-input" placeholder="Universal AWB search (all dates)...">
-                            <button type="button" id="universal-search-btn" class="universal-search-btn" title="Search all dates">Search</button>
-                        </div>
-                        <div class="search-box">
+                        <div class="search-box unified-search-box" title="Type to filter this table; press Enter or click All Dates to search all saved dates in TiDB">
                             <i data-lucide="search" class="search-icon"></i>
-                            <input type="text" id="search-input" placeholder="Search AWB or courier...">
+                            <input type="text" id="search-input" placeholder="Search AWB / courier...">
+                            <button type="button" id="universal-search-btn" class="universal-search-btn" title="Search AWB across all saved dates in TiDB">
+                                <i data-lucide="database" class="univ-btn-icon"></i> All Dates
+                            </button>
                         </div>
                         <div class="filter-dropdowns">
                             <select id="filter-courier">
@@ -883,6 +881,6 @@
     </div>
 
     <!-- Script -->
-    <script src="/static/app.js?v=3.6.2"></script>
+    <script src="/static/app.js?v=3.6.3"></script>
 </body>
 </html>

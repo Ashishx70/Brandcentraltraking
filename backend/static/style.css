@@ -3030,51 +3030,42 @@ input:checked + .slider:before {
     background: #4338ca;
 }
 
-/* Universal AWB Search Box & History Modal */
-.universal-search-box {
-    display: flex;
+/* Unified Single Search Box (Local Filter + Universal All-Dates Search) */
+.unified-search-box input {
+    width: 315px;
+    padding: 8px 98px 8px 36px;
+}
+
+.unified-search-box input:focus {
+    width: 355px;
+}
+
+.unified-search-box .universal-search-btn {
+    position: absolute;
+    right: 5px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
     align-items: center;
-    gap: 6px;
-    background: #eef2ff;
-    border: 1px solid #c7d2fe;
-    border-radius: 9px;
-    padding: 4px 6px 4px 10px;
-    min-width: 280px;
-}
-
-.universal-search-box .search-icon {
-    position: static;
-    left: auto;
-    width: 15px;
-    height: 15px;
-    color: #4f46e5;
-    flex-shrink: 0;
-}
-
-.universal-search-box input {
-    border: none;
-    background: transparent;
-    outline: none;
-    font-size: 0.84rem;
-    color: #0f172a;
-    width: 100%;
-    min-width: 170px;
-}
-
-.universal-search-btn {
-    padding: 5px 10px;
+    gap: 4px;
+    padding: 4px 10px;
     border: none;
     border-radius: 6px;
     background: #4f46e5;
     color: #ffffff;
-    font-size: 0.78rem;
+    font-size: 0.75rem;
     font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
 }
 
-.universal-search-btn:hover {
+.unified-search-box .universal-search-btn:hover {
     background: #4338ca;
+}
+
+.unified-search-box .univ-btn-icon {
+    width: 12px;
+    height: 12px;
 }
 
 .universal-modal-card {

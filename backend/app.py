@@ -275,6 +275,7 @@ class StartTrackRequest(BaseModel):
     is_resume: Optional[bool] = False
     completed_offset: Optional[int] = None
     grand_total: Optional[int] = None
+    module: Optional[str] = None
 
 class StopTrackingRequest(BaseModel):
     task_id: str
@@ -299,6 +300,7 @@ class SyncSingleRequest(BaseModel):
     amt: Optional[str] = ""
     platform_status: Optional[str] = ""
     batch_id: Optional[str] = ""
+    module: Optional[str] = "sale"
     capture_screenshot: Optional[bool] = False
 
 class LoginRequest(BaseModel):
@@ -1149,23 +1151,28 @@ async def start_tracking(body: StartTrackRequest, background_tasks: BackgroundTa
     num_to_track = len(selected_tracking_numbers) if selected_tracking_numbers else (len(body.shipments) if body.shipments else 0)
     action_msg = f"Resuming sync for {num_to_track} remaining shipments..." if is_resume else (f"Starting sync for {num_to_track} shipments..." if num_to_track > 0 else "Starting sync...")
 
+    req_mod = (body.module or "").strip().lower()
+    if req_mod not in ("sale", "return"):
+        req_mod = None
     if is_resume:
         cursor.execute("""
-        INSERT INTO tasks (task_id, status, progress, current_action)
-        VALUES (?, 'running', 0, ?)
+        INSERT INTO tasks (task_id, module, status, progress, current_action)
+        VALUES (?, COALESCE(?, 'sale'), 'running', 0, ?)
         ON CONFLICT(task_id) DO UPDATE SET
             status = 'running',
+            module = COALESCE(?, tasks.module),
             current_action = ?
-        """, (task_id, action_msg, action_msg))
+        """, (task_id, req_mod, action_msg, req_mod, action_msg))
     else:
         cursor.execute("""
-        INSERT INTO tasks (task_id, status, progress, current_action)
-        VALUES (?, 'running', 0, ?)
+        INSERT INTO tasks (task_id, module, status, progress, current_action)
+        VALUES (?, COALESCE(?, 'sale'), 'running', 0, ?)
         ON CONFLICT(task_id) DO UPDATE SET
             status = 'running',
+            module = COALESCE(?, tasks.module),
             progress = 0,
             current_action = ?
-        """, (task_id, action_msg, action_msg))
+        """, (task_id, req_mod, action_msg, req_mod, action_msg))
     
     cursor.execute("DELETE FROM logs WHERE task_id = ?", (task_id,))
     cursor.execute("INSERT INTO logs (task_id, message, level) VALUES (?, ?, ?)", (task_id, action_msg, "info"))
@@ -1321,17 +1328,34 @@ async def sync_single_shipment(body: SyncSingleRequest):
         if TiDBService.is_configured():
             try:
                 eff_bid = (body.batch_id or "").strip() or task_id
-                await asyncio.to_thread(TiDBService.update_shipments_batch, eff_bid, [{
+                eff_mod = (body.module or "").strip().lower()
+                if eff_mod not in ("sale", "return"):
+                    eff_mod = "sale"
+                single_row = {
                     "batch_id": eff_bid,
+                    "channel": body.channel or "",
+                    "seller_name": body.seller_name or "",
+                    "return_date": body.return_date or "",
+                    "return_id": body.return_id or "",
+                    "mp_date": body.mp_date or "",
+                    "days_left": body.days_left or "",
+                    "invoice_no": body.invoice_no or "",
+                    "order_id": body.order_id or "",
+                    "item_sku": body.item_sku or "",
+                    "amt": body.amt or "",
                     "tracking_number": awb,
                     "courier": courier,
+                    "platform_status": body.platform_status or "",
                     "status": result.get("status"),
                     "last_location": result.get("last_location"),
                     "timestamp": result.get("timestamp"),
                     "last_sync": last_sync_str,
                     "screenshot": final_screenshot,
                     "events": events,
-                }])
+                }
+                updated_rows = await asyncio.to_thread(TiDBService.update_shipments_batch, eff_bid, [single_row])
+                if not updated_rows:
+                    await asyncio.to_thread(TiDBService.upsert_batch_initial, eff_bid, eff_mod, [single_row])
             except Exception as _s_err:
                 print(f"[TiDB] Single sync update warning: {_s_err}")
         
