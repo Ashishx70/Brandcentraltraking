@@ -542,6 +542,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         syncStartTime = Date.now();
                         syncInitialCompleted = state.shipments.filter(s => s.last_sync && s.last_sync !== '-' && s.last_sync !== '').length;
                         progressPanel.style.visibility = 'visible';
+                progressPanel.classList.add('is-syncing');
                         progressBarFill.style.width = `${state.progress}%`;
                         progressPercent.textContent = `${state.progress}%`;
                         progressText.textContent = saved.progressText || 'Reconnecting tracking session...';
@@ -549,16 +550,19 @@ document.addEventListener('DOMContentLoaded', () => {
                         pollProgress();
                     } else if (state.isPaused) {
                         progressPanel.style.visibility = 'visible';
+                progressPanel.classList.add('is-syncing');
                         progressBarFill.style.width = `${state.progress}%`;
                         progressPercent.textContent = `${state.progress}%`;
                         progressText.textContent = saved.progressText || 'Sync paused. Click Start to resume.';
                     } else if (awaitingList.length === 0 && state.shipments.length > 0) {
                         progressPanel.style.visibility = 'visible';
+                        progressPanel.classList.remove('is-syncing');
                         progressBarFill.style.width = `100%`;
                         progressPercent.textContent = `100%`;
                         progressText.textContent = 'Sync All Completed!';
                     } else if (state.progress > 0) {
                         progressPanel.style.visibility = 'visible';
+                        progressPanel.classList.remove('is-syncing');
                         progressBarFill.style.width = `${state.progress}%`;
                         progressPercent.textContent = `${state.progress}%`;
                         progressText.textContent = `${state.shipments.length - awaitingList.length}/${state.shipments.length} synced. ${awaitingList.length} awaiting scan.`;
@@ -863,6 +867,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 updateStopResumeButtonUI();
                 updateETA(state.shipments);
                 progressPanel.style.visibility = 'visible';
+                progressPanel.classList.add('is-syncing');
                 state.progress = 0;
                 progressBarFill.style.width = '0%';
                 progressPercent.textContent = '0%';
@@ -946,6 +951,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 updateStopResumeButtonUI();
                 updateETA(state.shipments);
                 progressPanel.style.visibility = 'visible';
+                progressPanel.classList.add('is-syncing');
                 state.progress = 0;
                 progressBarFill.style.width = '0%';
                 progressPercent.textContent = '0%';
@@ -1070,6 +1076,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     updateStopResumeButtonUI();
                     updateETA(state.shipments);
                     progressPanel.style.visibility = 'visible';
+                progressPanel.classList.add('is-syncing');
                     progressText.textContent = `Resuming sync for ${remainingAwbs.length} remaining shipments...`;
                     saveSessionState(true);
                     renderCurrentPage();
