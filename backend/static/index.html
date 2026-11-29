@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="/static/style.css?v=3.8.0">
+    <link rel="stylesheet" href="/static/style.css?v=3.8.1">
     <!-- Lucide Icons CDN -->
     <script src="https://unpkg.com/lucide@latest"></script>
 </head>
@@ -139,8 +139,8 @@
                         <a href="/static/sample_upload.xlsx?v=3.5.0" download="sample_upload.xlsx" class="sample-link" style="font-size: 0.75rem; white-space: nowrap; margin-left: 8px; display: inline-flex; align-items: center; gap: 4px;"><i data-lucide="file-down" style="width: 14px; height: 14px;"></i> Sample Excel</a>
                     </div>
 
-                    <!-- Stats + Live ETA Strip + Slim Progress Bar directly underneath -->
-                    <div class="stats-and-progress-col">
+                    <!-- Stats + Live ETA Strip -->
+
                         <div class="header-stats controls-stats-row" id="stats-section">
                             <div class="header-stat">
                                 <span class="stat-lbl">Total:</span>
@@ -196,19 +196,9 @@
                                 </div>
                             </div>
                         </div>
-
-                        <!-- Ultra-Slim Single-Line Progress Bar directly below Stats & ETA -->
-                        <div class="control-group slim-progress-group" id="progress-panel">
-                            <span class="progress-status-text" id="progress-text">Awaiting start...</span>
-                            <div class="progress-bar-wrapper slim-progress-track">
-                                <div class="progress-bar-fill" id="progress-bar-fill" style="width: 0%;"></div>
-                            </div>
-                            <span class="progress-percentage" id="progress-percent">0%</span>
-                        </div>
-                    </div>
                 </div>
 
-                <!-- Action Buttons & Mode Switch -->
+    <!-- Action Buttons & Mode Switch -->
                 <div class="control-group buttons-group">
                     <div class="mode-toggle-container" title="Fast Track fetches tracking instantly. Image Mode captures official portal images.">
                         <label class="switch">
@@ -239,6 +229,14 @@
                     <button class="btn btn-stop" id="stop-resume-btn" disabled title="Stop current sync or resume from where it stopped">
                         <i data-lucide="square"></i> Stop
                     </button>
+                </div>
+                <!-- Ultra-Slim Single-Line Progress Bar placed UNDERNEATH toggle & buttons row -->
+                <div class="control-group slim-progress-group" id="progress-panel">
+                    <span class="progress-status-text" id="progress-text">Awaiting start...</span>
+                    <div class="progress-bar-wrapper slim-progress-track">
+                        <div class="progress-bar-fill" id="progress-bar-fill" style="width: 0%;"></div>
+                    </div>
+                    <span class="progress-percentage" id="progress-percent">0%</span>
                 </div>
             </section>
 
@@ -945,6 +943,6 @@
     </div>
 
     <!-- Script -->
-    <script src="/static/app.js?v=3.8.0"></script>
+    <script src="/static/app.js?v=3.8.1"></script>
 </body>
 </html>
