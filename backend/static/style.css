@@ -1159,8 +1159,8 @@ input:checked + .slider:before {
 
 /* Empty State */
 .empty-row td {
-    padding: 40px 0 !important;
-    text-align: left !important;
+    padding: 40px !important;
+    text-align: center;
 }
 
 .empty-state {
@@ -1170,12 +1170,6 @@ input:checked + .slider:before {
     justify-content: center;
     gap: 12px;
     color: var(--text-muted);
-    position: sticky;
-    left: 0;
-    width: calc(100vw - 75px);
-    max-width: 1366px;
-    box-sizing: border-box;
-    margin: 0;
 }
 
 .empty-state i {
@@ -1186,8 +1180,8 @@ input:checked + .slider:before {
 
 /* ── Multi-Color Table Loading Animation ──────────────────── */
 .loading-row td {
-    padding: 50px 0 !important;
-    text-align: left !important;
+    padding: 50px 20px !important;
+    text-align: center;
     vertical-align: middle;
 }
 
@@ -1198,12 +1192,6 @@ input:checked + .slider:before {
     justify-content: center;
     gap: 16px;
     user-select: none;
-    position: sticky;
-    left: 0;
-    width: calc(100vw - 75px);
-    max-width: 1366px;
-    box-sizing: border-box;
-    margin: 0;
 }
 
 .multicolor-spinner-wrap {
