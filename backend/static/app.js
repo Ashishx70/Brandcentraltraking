@@ -2896,9 +2896,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const bl = data.billing;
 
             const usedMb = Number(st.used_mb || 0);
-            const usedLabel = usedMb >= 1024
+            const usedMibInt = Math.round(usedMb);
+            const usedLabel = usedMibInt >= 1024
                 ? `${(usedMb / 1024).toFixed(2)} GiB`
-                : `${usedMb.toFixed(2)} MB`;
+                : `${usedMibInt} MiB`;
             const remGib = Number(st.remaining_gib ?? 50).toFixed(2);
             if (statTidbSpace) statTidbSpace.textContent = usedLabel;
             if (statTidbWrites) statTidbWrites.textContent = formatCompactNumber(us.rows_written || 0);
@@ -2912,7 +2913,9 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             if (tidbUsedLabel) {
-                tidbUsedLabel.textContent = usedLabel;
+                tidbUsedLabel.textContent = usedLabel === '0 MiB' && usedMb > 0
+                    ? `0 MiB (${usedMb.toFixed(2)} MB)`
+                    : usedLabel;
             }
             if (tidbLeftLabel) tidbLeftLabel.textContent = `${remGib} GiB Free`;
             if (tidbStorageBar) {
