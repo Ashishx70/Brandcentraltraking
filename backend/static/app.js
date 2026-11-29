@@ -628,6 +628,7 @@ document.addEventListener('DOMContentLoaded', () => {
         progressBarFill.style.width = '0%';
         progressPercent.textContent = '0%';
         progressText.textContent = 'Awaiting start...';
+        if (typeof setEtaIdle === 'function') setEtaIdle();
 
         state.taskId = null;
         state.shipments = [];
@@ -1206,17 +1207,26 @@ document.addEventListener('DOMContentLoaded', () => {
         return `${s}s`;
     }
 
+    function setEtaIdle() {
+        if (headerEtaGroup) {
+            headerEtaGroup.style.display = 'flex';
+            headerEtaGroup.classList.remove('is-syncing');
+        }
+        if (headerEtaDivider) headerEtaDivider.style.display = 'none';
+        if (etaCount) etaCount.textContent = '0';
+        if (etaTime) etaTime.textContent = '0s';
+        if (etaSpeed) etaSpeed.textContent = '0';
+    }
+
     function updateETA(shipments) {
         if (!state.isTracking || !syncStartTime) {
-            if (headerEtaGroup) headerEtaGroup.style.display = 'none';
-            if (headerEtaDivider) headerEtaDivider.style.display = 'none';
+            setEtaIdle();
             return;
         }
 
         const total = state.runTotal > 0 ? state.runTotal : shipments.length;
         if (total === 0) {
-            if (headerEtaGroup) headerEtaGroup.style.display = 'none';
-            if (headerEtaDivider) headerEtaDivider.style.display = 'none';
+            setEtaIdle();
             return;
         }
 
@@ -1232,7 +1242,10 @@ document.addEventListener('DOMContentLoaded', () => {
             completed = shipments.filter(s => s.last_sync && s.last_sync !== '-' && s.last_sync !== '').length;
         }
 
-        if (headerEtaGroup) headerEtaGroup.style.display = 'flex';
+        if (headerEtaGroup) {
+            headerEtaGroup.style.display = 'flex';
+            headerEtaGroup.classList.add('is-syncing');
+        }
         if (headerEtaDivider) headerEtaDivider.style.display = 'block';
 
         const elapsedSec = (Date.now() - syncStartTime) / 1000;
@@ -1354,8 +1367,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 progressPercent.textContent = '100%';
                 progressText.textContent = 'Sync Completed!';
                 startTrackingBtn.disabled = false;
-                if (headerEtaGroup) headerEtaGroup.style.display = 'none';
-                if (headerEtaDivider) headerEtaDivider.style.display = 'none';
+                setEtaIdle();
                 syncStartTime = null;
                 if (state.selectedAwbs) state.selectedAwbs.clear();
                 applyFilters(false);
@@ -1381,8 +1393,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 state.activeSelectedAwbs = null;
                 progressText.textContent = data.current_action || 'Sync paused. Click Start to resume.';
                 startTrackingBtn.disabled = false;
-                if (headerEtaGroup) headerEtaGroup.style.display = 'none';
-                if (headerEtaDivider) headerEtaDivider.style.display = 'none';
+                setEtaIdle();
                 syncStartTime = null;
                 applyFilters(false);
                 recalculateStats();
@@ -1397,8 +1408,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 state.activeSyncMode = 'all';
                 progressText.textContent = 'Sync Failed.';
                 startTrackingBtn.disabled = false;
-                if (headerEtaGroup) headerEtaGroup.style.display = 'none';
-                if (headerEtaDivider) headerEtaDivider.style.display = 'none';
+                setEtaIdle();
                 syncStartTime = null;
                 applyFilters(false);
                 updateSelectionUI();
@@ -1412,8 +1422,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 state.activeSelectedAwbs = null;
                 state.activeSyncMode = 'all';
                 startTrackingBtn.disabled = false;
-                if (headerEtaGroup) headerEtaGroup.style.display = 'none';
-                if (headerEtaDivider) headerEtaDivider.style.display = 'none';
+                setEtaIdle();
                 syncStartTime = null;
                 updateSelectionUI();
                 saveSessionState(true);

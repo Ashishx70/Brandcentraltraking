@@ -3329,7 +3329,7 @@ input:checked + .slider:before {
     cursor: not-allowed;
 }
 
-/* Stacked 2-Row Controls Panel + Stats Above Buttons */
+/* Stacked 2-Row Controls Panel + Always-Visible Stats/ETA + Slim Progress Bar */
 .controls-panel-stack {
     display: flex;
     flex-direction: column;
@@ -3347,30 +3347,83 @@ input:checked + .slider:before {
     flex-wrap: wrap;
 }
 
+.stats-and-progress-col {
+    flex: 1;
+    min-width: 440px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
 .controls-stats-row {
     display: flex;
     align-items: center;
-    gap: 14px;
+    justify-content: flex-end;
+    gap: 6px 11px;
     flex-wrap: wrap;
 }
 
 .controls-stats-row .stat-lbl {
-    font-size: 0.88rem;
+    font-size: 0.82rem;
 }
 
 .controls-stats-row .stat-val {
-    font-size: 1.1rem;
+    font-size: 0.98rem;
     font-weight: 700;
 }
 
-.controls-panel-stack .progress-group {
-    flex: none;
+.controls-eta-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-left: 10px;
+    border-left: 1px solid #cbd5e1;
+    flex-wrap: wrap;
+}
+
+.header-eta-group:not(.is-syncing) .clock-hand-minute,
+.header-eta-group:not(.is-syncing) .clock-hand-hour,
+.header-eta-group:not(.is-syncing) .header-sync-spin,
+.header-eta-group:not(.is-syncing) .header-zap-pulse {
+    animation: none !important;
+}
+
+.slim-progress-group {
+    display: flex !important;
+    visibility: visible !important;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 10px;
+    background: #f8fafc;
+    border: 1px solid var(--card-border);
+    border-radius: 8px;
     width: 100%;
     min-width: 0;
 }
 
-.controls-panel-stack .progress-group[style*="visibility: hidden"] {
-    display: none !important;
+.slim-progress-group .progress-status-text {
+    font-size: 0.74rem;
+    font-weight: 500;
+    color: #475569;
+    white-space: nowrap;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.slim-progress-track {
+    flex: 1;
+    height: 6px !important;
+    margin: 0 !important;
+}
+
+.slim-progress-group .progress-percentage {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #4f46e5;
+    min-width: 34px;
+    text-align: right;
 }
 
 .controls-panel-stack .buttons-group {
