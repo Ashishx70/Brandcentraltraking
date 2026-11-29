@@ -153,3 +153,83 @@ function setupAutoDeleteTrigger() {
 
   Logger.log("Success! Automatic 12-hour cleanup trigger is now ACTIVE (runs every 1 hour).");
 }
+
+// ==========================================================================
+// ⏰ DAILY TiDB DATABASE CLEANUP (Runs daily at 8:00 PM IST)
+// ==========================================================================
+// Deletes exact 1-month-old date records in TiDB via your Render endpoint:
+// e.g. 1 Feb deletes <= 1 Jan; 28 Feb deletes <= 31 Jan (28,29,30,31 Jan);
+// 30 Apr deletes <= 31 Mar (30 & 31 Mar).
+//
+// SETUP STEPS:
+// 1. Set TIDB_CLEANUP_APP_URL below to your deployed Render URL (no trailing slash).
+// 2. Ensure TIDB_CLEANUP_SECRET matches CLEANUP_SECRET in your Render Environment Variables.
+// 3. In Google Apps Script Editor: select 'setupDailyTiDBCleanupTrigger' and click Run once.
+// ==========================================================================
+
+const TIDB_CLEANUP_APP_URL = "https://your-render-app.onrender.com"; // <-- Replace with your Render URL
+const TIDB_CLEANUP_SECRET  = "bc_tidb_cleanup_2026_x9k4m2";         // <-- Same as CLEANUP_SECRET env var
+
+/**
+ * Calls Render /api/db/cleanup endpoint to delete expired monthly TiDB records.
+ * Note: Render free tier sleeps after 15 mins of inactivity; timeout/retry handles cold start.
+ */
+function cleanupOldTiDBRecords() {
+  const url = TIDB_CLEANUP_APP_URL.replace(/\/+$/, "") + "/api/db/cleanup";
+  const options = {
+    method: "post",
+    headers: {
+      "X-Cleanup-Secret": TIDB_CLEANUP_SECRET,
+      "Content-Type": "application/json"
+    },
+    payload: JSON.stringify({ source: "google_apps_script" }),
+    muteHttpExceptions: true
+  };
+
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const response = UrlFetchApp.fetch(url, options);
+      const code = response.getResponseCode();
+      const body = response.getContentText();
+      Logger.log("TiDB cleanup attempt " + attempt + " HTTP " + code + ": " + body);
+
+      if (code >= 200 && code < 300) {
+        return body;
+      }
+      // If Render is waking up (502/503/504), wait 20 seconds and retry once
+      if (attempt === 1 && (code === 502 || code === 503 || code === 504)) {
+        Utilities.sleep(20000);
+      } else {
+        break;
+      }
+    } catch (err) {
+      Logger.log("TiDB cleanup attempt " + attempt + " error: " + err.toString());
+      if (attempt === 1) {
+        Utilities.sleep(20000);
+      }
+    }
+  }
+}
+
+/**
+ * ⚡ ONE-CLICK TRIGGER SETUP: Run this function once in Apps Script editor!
+ * Schedules 'cleanupOldTiDBRecords' daily between 8:00 PM - 9:00 PM IST.
+ * Set your Apps Script Project Settings Time Zone to '(GMT+05:30) India Standard Time'.
+ */
+function setupDailyTiDBCleanupTrigger() {
+  const triggers = ScriptApp.getProjectTriggers();
+  for (let i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === "cleanupOldTiDBRecords") {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+
+  ScriptApp.newTrigger("cleanupOldTiDBRecords")
+    .timeBased()
+    .everyDays(1)
+    .atHour(20) // 8:00 PM IST
+    .create();
+
+  Logger.log("Success! Daily 8:00 PM IST TiDB cleanup trigger is now ACTIVE.");
+}
+

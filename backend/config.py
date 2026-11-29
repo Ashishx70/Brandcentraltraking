@@ -1,6 +1,18 @@
 # Brandcentral TrackShip Configuration Settings
 import os
 
+try:
+    from dotenv import load_dotenv
+    _root_env = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+    if os.path.exists(_root_env):
+        load_dotenv(_root_env)
+except Exception:
+    pass
+
+# TiDB PostgreSQL Connection & Scheduled Cleanup Secret
+TIDB_DATABASE_URL = os.environ.get("TIDB_DATABASE_URL", "").strip()
+CLEANUP_SECRET = os.environ.get("CLEANUP_SECRET", "bc_tidb_cleanup_2026_x9k4m2").strip()
+
 # Secret key for session/token verification
 SECRET_KEY = os.environ.get("TRACKSHIP_SECRET_KEY", "brandcentral_secret_key_2026_safe")
 

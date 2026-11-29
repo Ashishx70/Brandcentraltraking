@@ -32,6 +32,26 @@ document.addEventListener('DOMContentLoaded', () => {
     const pendingCountSpan = document.getElementById('pending-count');
     const selectAllCheckbox = document.getElementById('select-all-checkbox');
 
+    // + New Batch, Custom Calendar & Universal Search Elements
+    const newBatchBtn = document.getElementById('new-batch-btn');
+    const calTriggerBtn = document.getElementById('cal-trigger-btn');
+    const calDisplayText = document.getElementById('cal-display-text');
+    const customCalPopover = document.getElementById('custom-cal-popover');
+    const calMonthLabel = document.getElementById('cal-month-label');
+    const calPrevMonthBtn = document.getElementById('cal-prev-month');
+    const calNextMonthBtn = document.getElementById('cal-next-month');
+    const calDaysGrid = document.getElementById('cal-days-grid');
+    const calFromLabel = document.getElementById('cal-from-label');
+    const calToLabel = document.getElementById('cal-to-label');
+    const calApplyBtn = document.getElementById('cal-apply-btn');
+    const univSearchInput = document.getElementById('universal-search-input');
+    const univSearchBtn = document.getElementById('universal-search-btn');
+    const univModal = document.getElementById('universal-history-modal');
+    const univAwbTitle = document.getElementById('univ-awb-title');
+    const univCountSubtitle = document.getElementById('univ-count-subtitle');
+    const univTableBody = document.getElementById('univ-table-body');
+    const univModalClose = document.getElementById('univ-modal-close');
+
     // Bulk Tracking Mode Toggle Elements
     const screenshotToggle = document.getElementById('screenshot-toggle');
     const modeToggleLabel = document.getElementById('mode-toggle-label');
@@ -222,7 +242,16 @@ document.addEventListener('DOMContentLoaded', () => {
         runTotal: 0,
         runTargetAwbs: null,
         runDoneSet: new Set(),
-        lastSyncedCount: 0 // Number of shipments targeted in last sync action
+        lastSyncedCount: 0, // Number of shipments targeted in last sync action
+        isHistoryView: false,
+        calTodayStr: '',
+        calSelectedStart: '',
+        calSelectedEnd: '',
+        calDraftStart: '',
+        calDraftEnd: '',
+        calViewYear: new Date().getFullYear(),
+        calViewMonth: new Date().getMonth(),
+        calAvailableDates: new Map() // date -> row count
     };
 
     function updateDownloadImagesVisibility() {
@@ -369,13 +398,17 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         lastSessionSaveTime = now;
         try {
+            const skipHeavyRows = state.isHistoryView && !state.isTracking && !state.isPaused;
             const payload = {
                 taskId: state.taskId,
-                shipments: state.shipments,
+                shipments: skipHeavyRows ? [] : ((state.shipments && state.shipments.length <= 10000) ? state.shipments : []),
                 stats: state.stats,
                 isTracking: state.isTracking,
                 isPaused: state.isPaused,
                 isStopping: false,
+                isHistoryView: !!state.isHistoryView,
+                calSelectedStart: state.calSelectedStart || '',
+                calSelectedEnd: state.calSelectedEnd || '',
                 activeSyncMode: state.activeSyncMode,
                 activeSelectedAwbs: state.activeSelectedAwbs ? Array.from(state.activeSelectedAwbs) : null,
                 runTotal: state.runTotal,
@@ -421,7 +454,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const raw = sessionStorage.getItem(getSessionKey());
             if (raw) {
                 const saved = JSON.parse(raw);
-                if (saved && saved.shipments && saved.shipments.length > 0) {
+                const shouldRestoreLocal = saved && saved.shipments && saved.shipments.length > 0 &&
+                    (saved.isTracking || saved.isPaused || (!saved.isHistoryView && saved.fileSelected));
+                if (shouldRestoreLocal) {
                     state.taskId = saved.taskId || ('task_' + Date.now());
                     state.shipments = saved.shipments;
                     state.stats = saved.stats || { total: saved.shipments.length, delivered: 0, transit: 0, failed: 0, api_calls: 0 };
@@ -574,6 +609,7 @@ document.addEventListener('DOMContentLoaded', () => {
         state.runDoneSet = new Set();
         syncInitialCompleted = 0;
         state.progress = 0;
+        state.isHistoryView = false;
         updateSelectionUI();
         if (pollTimer) {
             clearTimeout(pollTimer);
@@ -626,8 +662,17 @@ document.addEventListener('DOMContentLoaded', () => {
             // Set App State
             state.taskId = uploadData.task_id;
             state.shipments = uploadData.shipments || [];
+            state.isHistoryView = false;
             if (uploadData.stats) {
                 state.stats = uploadData.stats;
+            }
+            if (state.calTodayStr) {
+                state.calSelectedStart = state.calTodayStr;
+                state.calSelectedEnd = state.calTodayStr;
+                state.calDraftStart = state.calTodayStr;
+                state.calDraftEnd = state.calTodayStr;
+                if (typeof updateCalendarDisplayText === 'function') updateCalendarDisplayText();
+                if (typeof renderCustomCalendar === 'function') renderCustomCalendar();
             }
             
             // Enable buttons
@@ -1274,6 +1319,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 recalculateStats();
                 updateSelectionUI();
                 saveSessionState(true);
+                if (typeof loadCalendarDates === 'function') {
+                    loadCalendarDates(true);
+                }
                 setTimeout(() => {
                     showSyncCompletedModal();
                     state.activeSelectedAwbs = null;
@@ -1451,6 +1499,7 @@ document.addEventListener('DOMContentLoaded', () => {
             item_sku: currentItem ? currentItem.item_sku : '',
             amt: currentItem ? currentItem.amt : '',
             platform_status: currentItem ? currentItem.platform_status : '',
+            batch_id: (currentItem && currentItem.batch_id) ? currentItem.batch_id : (state.taskId || ''),
             capture_screenshot: !!state.captureScreenshot
         };
         console.log(`%c[AWB REQUEST SYNC] >>> ${courier} | ${trackingNumber}`, 'color: #2563eb; font-weight: bold; font-size: 12px;', reqPayload);
@@ -1529,6 +1578,7 @@ document.addEventListener('DOMContentLoaded', () => {
             item_sku: currentItem ? currentItem.item_sku : '',
             amt: currentItem ? currentItem.amt : '',
             platform_status: currentItem ? currentItem.platform_status : '',
+            batch_id: (currentItem && currentItem.batch_id) ? currentItem.batch_id : (state.taskId || ''),
             capture_screenshot: true // ALWAYS capture official screenshot
         };
         console.log(`%c[CAMERA SCREENSHOT CAPTURE] >>> ${courier} | ${trackingNumber}`, 'color: #2563eb; font-weight: bold; font-size: 12px;', reqPayload);
@@ -2304,17 +2354,240 @@ document.addEventListener('DOMContentLoaded', () => {
         return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
     }
 
-    // --- Auto-load latest data on page refresh if sessionStorage was empty ---
+    function getIstTodayStr() {
+        try {
+            return new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Kolkata',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            }).format(new Date());
+        } catch (e) {
+            return new Date().toISOString().slice(0, 10);
+        }
+    }
+
+    function formatDateShort(isoStr) {
+        if (!isoStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) return isoStr || '-';
+        const [y, m, d] = isoStr.split('-').map(Number);
+        const dt = new Date(y, m - 1, d);
+        return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+    }
+
+    function escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function updateCalendarDisplayText() {
+        if (!calDisplayText) return;
+        const today = state.calTodayStr || getIstTodayStr();
+        const s = state.calSelectedStart;
+        const e = state.calSelectedEnd || s;
+        if (!s) {
+            calDisplayText.textContent = `Today (${formatDateShort(today)})`;
+            return;
+        }
+        if (s === e) {
+            calDisplayText.textContent = s === today
+                ? `Today (${formatDateShort(s)})`
+                : formatDateShort(s);
+        } else {
+            calDisplayText.textContent = `${formatDateShort(s)} - ${formatDateShort(e)}`;
+        }
+    }
+
+    function updateCalendarDraftFooter() {
+        if (calFromLabel) {
+            calFromLabel.textContent = state.calDraftStart ? formatDateShort(state.calDraftStart) : '-';
+        }
+        if (calToLabel) {
+            const effEnd = state.calDraftEnd || state.calDraftStart;
+            calToLabel.textContent = effEnd ? formatDateShort(effEnd) : '-';
+        }
+    }
+
+    function renderCustomCalendar() {
+        if (!calDaysGrid || !calMonthLabel) return;
+        const year = state.calViewYear;
+        const month = state.calViewMonth;
+        const firstDayOfMonth = new Date(year, month, 1);
+        calMonthLabel.textContent = firstDayOfMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+        const startWeekday = firstDayOfMonth.getDay();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const today = state.calTodayStr || getIstTodayStr();
+        const dStart = state.calDraftStart;
+        const dEnd = state.calDraftEnd || dStart;
+
+        let html = '';
+        for (let i = 0; i < startWeekday; i++) {
+            html += `<button type="button" class="cal-day empty" disabled></button>`;
+        }
+        for (let day = 1; day <= daysInMonth; day++) {
+            const mm = String(month + 1).padStart(2, '0');
+            const dd = String(day).padStart(2, '0');
+            const iso = `${year}-${mm}-${dd}`;
+            const count = state.calAvailableDates.get(iso) || 0;
+
+            const classes = ['cal-day'];
+            if (iso === today) classes.push('is-today');
+            if (count > 0) classes.push('has-data');
+            if (dStart && (iso === dStart || iso === dEnd)) {
+                classes.push('selected');
+            } else if (dStart && dEnd && iso > dStart && iso < dEnd) {
+                classes.push('in-range');
+            }
+
+            const title = count > 0 ? `${formatDateShort(iso)}: ${count} saved row(s)` : formatDateShort(iso);
+            html += `<button type="button" class="${classes.join(' ')}" data-date="${iso}" title="${title}">${day}</button>`;
+        }
+        calDaysGrid.innerHTML = html;
+        updateCalendarDraftFooter();
+    }
+
+    async function loadCalendarDates(selectTodayIfRequested = false) {
+        try {
+            const res = await fetch(`/api/history/dates?module=${getCurrentModule()}`);
+            if (!res.ok) return;
+            const info = await res.json();
+            if (info.today) state.calTodayStr = info.today;
+            const map = new Map();
+            (info.dates || []).forEach(d => {
+                if (d && d.date) map.set(d.date, Number(d.count || 0));
+            });
+            state.calAvailableDates = map;
+            if (selectTodayIfRequested && state.calTodayStr) {
+                state.calSelectedStart = state.calTodayStr;
+                state.calSelectedEnd = state.calTodayStr;
+                state.calDraftStart = state.calTodayStr;
+                state.calDraftEnd = state.calTodayStr;
+                const [ty, tm] = state.calTodayStr.split('-').map(Number);
+                if (ty && tm) {
+                    state.calViewYear = ty;
+                    state.calViewMonth = tm - 1;
+                }
+            }
+            updateCalendarDisplayText();
+            renderCustomCalendar();
+        } catch (e) {
+            console.warn('Calendar dates refresh skipped:', e);
+        }
+    }
+
+    function applyHistoryPayload(data, startDate, endDate) {
+        const rows = data.shipments || [];
+        const today = data.today || state.calTodayStr || getIstTodayStr();
+        state.calTodayStr = today;
+        state.calSelectedStart = startDate;
+        state.calSelectedEnd = endDate || startDate;
+        state.calDraftStart = state.calSelectedStart;
+        state.calDraftEnd = state.calSelectedEnd;
+
+        const [ey, em] = (state.calSelectedEnd || today).split('-').map(Number);
+        if (ey && em) {
+            state.calViewYear = ey;
+            state.calViewMonth = em - 1;
+        }
+        updateCalendarDisplayText();
+        renderCustomCalendar();
+
+        // Clear upload box cleanly without wiping TiDB/session calendar
+        fileInput.value = '';
+        selectedFileContainer.style.display = 'none';
+        dropZone.style.display = 'flex';
+
+        if (rows.length > 0) {
+            const lastBatchRow = rows[rows.length - 1];
+            state.taskId = lastBatchRow.batch_id || data.task_id || ('task_' + Date.now());
+            state.shipments = rows;
+            state.stats = data.stats || { total: rows.length, delivered: 0, transit: 0, failed: 0, api_calls: 0 };
+            state.isHistoryView = true;
+            state.currentPage = 1;
+            state.activeColumnFilters = {};
+            state.isTracking = false;
+            state.isPaused = false;
+            state.isStopping = false;
+            if (state.selectedAwbs) state.selectedAwbs.clear();
+
+            exportBtn.disabled = false;
+            clearAllBtn.disabled = false;
+            startTrackingBtn.disabled = false;
+
+            if (data.has_more && progressPanel && progressText) {
+                progressPanel.style.visibility = 'visible';
+                progressBarFill.style.width = '100%';
+                progressPercent.textContent = '100%';
+                progressText.textContent = `Loaded first ${rows.length} of ${data.total_count} shipments (memory cap).`;
+            } else if (progressPanel) {
+                progressPanel.style.visibility = 'hidden';
+            }
+
+            applyFilters(true);
+            recalculateStats();
+            updateStatsUI();
+            updateSelectionUI();
+            updateDownloadImagesVisibility();
+            saveSessionState(true);
+        } else {
+            resetUploadSection();
+            state.calTodayStr = today;
+            state.calSelectedStart = startDate;
+            state.calSelectedEnd = endDate || startDate;
+            state.calDraftStart = state.calSelectedStart;
+            state.calDraftEnd = state.calSelectedEnd;
+            updateCalendarDisplayText();
+            renderCustomCalendar();
+        }
+    }
+
+    async function loadHistoryByRange(startDate, endDate) {
+        if (!startDate) return;
+        const s = startDate;
+        const e = endDate || startDate;
+        try {
+            const res = await fetch(`/api/history/shipments?start_date=${encodeURIComponent(s)}&end_date=${encodeURIComponent(e)}&module=${getCurrentModule()}&limit=15000`);
+            if (!res.ok) throw new Error('Failed to load date range');
+            const data = await res.json();
+            applyHistoryPayload(data, s, e);
+        } catch (err) {
+            showAlert(`Could not load data for ${formatDateShort(s)}: ${err.message}`, 'error', 'History Load Failed');
+        }
+    }
+
+    // --- Auto-load default TiDB date (Today if synced, else latest previous date) ---
     async function loadLatestData() {
         try {
             const mod = getCurrentModule();
-            const res = await fetch(`/api/latest?module=${mod}`);
-            if (!res.ok) return;
-            const data = await res.json();
-            if (data.task_id && data.shipments && data.shipments.length > 0) {
-                state.taskId = data.task_id;
-                state.shipments = data.shipments;
-                state.stats = data.stats;
+            const res = await fetch(`/api/history/default?module=${mod}`);
+            if (res.ok) {
+                const data = await res.json();
+                if (data.today) state.calTodayStr = data.today;
+                const map = new Map();
+                (data.dates || []).forEach(d => {
+                    if (d && d.date) map.set(d.date, Number(d.count || 0));
+                });
+                state.calAvailableDates = map;
+                const defaultDate = data.default_date || state.calTodayStr || getIstTodayStr();
+
+                if (data.tidb_enabled) {
+                    applyHistoryPayload(data, defaultDate, defaultDate);
+                    return;
+                }
+            }
+
+            // Fallback to local SQLite latest if TiDB is not configured
+            const fallbackRes = await fetch(`/api/latest?module=${mod}`);
+            if (!fallbackRes.ok) return;
+            const fb = await fallbackRes.json();
+            if (fb.task_id && fb.shipments && fb.shipments.length > 0) {
+                state.taskId = fb.task_id;
+                state.shipments = fb.shipments;
+                state.stats = fb.stats;
                 state.filteredShipments = [...state.shipments];
                 state.currentPage = 1;
                 updateStatsUI();
@@ -2329,6 +2602,243 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (e) {
             console.log('No previous data to restore from server for module:', getCurrentModule());
         }
+    }
+
+    // --- + New Batch Button (Clears workspace & resets calendar to Today without deleting TiDB history) ---
+    if (newBatchBtn) {
+        newBatchBtn.addEventListener('click', async () => {
+            if (state.isTracking && state.taskId) {
+                try {
+                    await fetch('/api/track/cancel', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ task_id: state.taskId, module: getCurrentModule() })
+                    });
+                } catch (e) { /* ignore */ }
+            }
+            resetUploadSection();
+            const today = state.calTodayStr || getIstTodayStr();
+            state.calTodayStr = today;
+            state.calSelectedStart = today;
+            state.calSelectedEnd = today;
+            state.calDraftStart = today;
+            state.calDraftEnd = today;
+            const [ty, tm] = today.split('-').map(Number);
+            if (ty && tm) {
+                state.calViewYear = ty;
+                state.calViewMonth = tm - 1;
+            }
+            updateCalendarDisplayText();
+            renderCustomCalendar();
+            dropZone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+    }
+
+    // --- Custom Calendar Popover Events ---
+    if (calTriggerBtn && customCalPopover) {
+        calTriggerBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const isOpen = customCalPopover.style.display === 'block';
+            if (!isOpen) {
+                state.calDraftStart = state.calSelectedStart || state.calTodayStr || getIstTodayStr();
+                state.calDraftEnd = state.calSelectedEnd || state.calDraftStart;
+                const [vy, vm] = state.calDraftEnd.split('-').map(Number);
+                if (vy && vm) {
+                    state.calViewYear = vy;
+                    state.calViewMonth = vm - 1;
+                }
+                renderCustomCalendar();
+                loadCalendarDates(false);
+                customCalPopover.style.display = 'block';
+            } else {
+                customCalPopover.style.display = 'none';
+            }
+        });
+
+        customCalPopover.addEventListener('click', (e) => {
+            e.stopPropagation();
+        });
+
+        document.addEventListener('click', () => {
+            if (customCalPopover.style.display === 'block') {
+                customCalPopover.style.display = 'none';
+            }
+        });
+    }
+
+    if (calPrevMonthBtn) {
+        calPrevMonthBtn.addEventListener('click', () => {
+            state.calViewMonth -= 1;
+            if (state.calViewMonth < 0) {
+                state.calViewMonth = 11;
+                state.calViewYear -= 1;
+            }
+            renderCustomCalendar();
+        });
+    }
+
+    if (calNextMonthBtn) {
+        calNextMonthBtn.addEventListener('click', () => {
+            state.calViewMonth += 1;
+            if (state.calViewMonth > 11) {
+                state.calViewMonth = 0;
+                state.calViewYear += 1;
+            }
+            renderCustomCalendar();
+        });
+    }
+
+    if (calDaysGrid) {
+        calDaysGrid.addEventListener('click', (e) => {
+            const btn = e.target.closest('.cal-day[data-date]');
+            if (!btn) return;
+            const clicked = btn.getAttribute('data-date');
+            if (!state.calDraftStart || (state.calDraftStart && state.calDraftEnd)) {
+                state.calDraftStart = clicked;
+                state.calDraftEnd = '';
+            } else {
+                if (clicked < state.calDraftStart) {
+                    state.calDraftEnd = state.calDraftStart;
+                    state.calDraftStart = clicked;
+                } else {
+                    state.calDraftEnd = clicked;
+                }
+            }
+            renderCustomCalendar();
+        });
+    }
+
+    if (calApplyBtn) {
+        calApplyBtn.addEventListener('click', async () => {
+            const s = state.calDraftStart || state.calSelectedStart || state.calTodayStr || getIstTodayStr();
+            const e = state.calDraftEnd || s;
+            if (customCalPopover) customCalPopover.style.display = 'none';
+            await loadHistoryByRange(s, e);
+        });
+    }
+
+    document.querySelectorAll('.cal-preset-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const preset = btn.getAttribute('data-preset');
+            const todayStr = state.calTodayStr || getIstTodayStr();
+            const [y, m, d] = todayStr.split('-').map(Number);
+            const base = new Date(y, m - 1, d);
+            const fmt = (dt) => {
+                const yy = dt.getFullYear();
+                const mm = String(dt.getMonth() + 1).padStart(2, '0');
+                const dd = String(dt.getDate()).padStart(2, '0');
+                return `${yy}-${mm}-${dd}`;
+            };
+            let s = todayStr;
+            let e = todayStr;
+            if (preset === 'yesterday') {
+                base.setDate(base.getDate() - 1);
+                s = fmt(base);
+                e = s;
+            } else if (preset === 'last7') {
+                e = todayStr;
+                base.setDate(base.getDate() - 6);
+                s = fmt(base);
+            } else if (preset === 'month') {
+                e = todayStr;
+                s = `${todayStr.slice(0, 8)}01`;
+            }
+            if (customCalPopover) customCalPopover.style.display = 'none';
+            await loadHistoryByRange(s, e);
+        });
+    });
+
+    // --- Universal Cross-Date AWB Search ---
+    function closeUniversalModal() {
+        if (univModal) univModal.style.display = 'none';
+    }
+
+    if (univModalClose) {
+        univModalClose.addEventListener('click', closeUniversalModal);
+    }
+    if (univModal) {
+        univModal.addEventListener('click', (e) => {
+            if (e.target === univModal) closeUniversalModal();
+        });
+    }
+
+    async function performUniversalSearch() {
+        const q = (univSearchInput ? univSearchInput.value : '').trim();
+        if (!q) {
+            showAlert('Please enter an AWB number to search across all saved dates.', 'warning', 'Empty Search');
+            return;
+        }
+        if (!univModal || !univTableBody) return;
+
+        univAwbTitle.textContent = q;
+        univCountSubtitle.textContent = 'Searching all stored dates in TiDB...';
+        univTableBody.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:24px;color:#64748b;">Searching across dates...</td></tr>`;
+        univModal.style.display = 'flex';
+
+        try {
+            const res = await fetch(`/api/history/search?q=${encodeURIComponent(q)}&module=${getCurrentModule()}&limit=200`);
+            if (!res.ok) throw new Error('Search failed');
+            const data = await res.json();
+            const results = data.results || [];
+            univCountSubtitle.textContent = results.length > 0
+                ? `Found ${results.length} sync record(s) across saved dates`
+                : `No saved history records found for "${q}"`;
+
+            if (results.length === 0) {
+                univTableBody.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:28px;color:#64748b;">No records found in database for this AWB.</td></tr>`;
+                return;
+            }
+
+            let html = '';
+            results.forEach((row, idx) => {
+                const statusLower = (row.status || '').toLowerCase();
+                let badgeClass = 'badge-pending';
+                if (statusLower === 'delivered') badgeClass = 'badge-delivered';
+                else if (statusLower.includes('transit') || statusLower.includes('picked') || statusLower.includes('out for')) badgeClass = 'badge-transit';
+                else if (statusLower.includes('fail') || statusLower.includes('error') || statusLower.includes('invalid') || statusLower.includes('not found') || statusLower.includes('exception')) badgeClass = 'badge-exception';
+
+                html += `
+                    <tr>
+                        <td><strong>${escapeHtml(formatDateShort(row.sync_date))}</strong></td>
+                        <td>#${escapeHtml(row.batch_seq || 1)}</td>
+                        <td><span class="badge badge-pending" style="text-transform:uppercase;">${escapeHtml(row.module || '-')}</span></td>
+                        <td>${escapeHtml(row.courier || '-')}</td>
+                        <td><strong>${escapeHtml(row.tracking_number || '-')}</strong></td>
+                        <td><span class="badge ${badgeClass}">${escapeHtml(row.status || 'Pending')}</span></td>
+                        <td title="${escapeHtml(row.last_location || '-')}">${escapeHtml(row.last_location || '-')}</td>
+                        <td>${escapeHtml(row.timestamp || '-')}</td>
+                        <td>${escapeHtml(row.last_sync || '-')}</td>
+                        <td style="text-align:center;">
+                            <button type="button" class="btn btn-secondary univ-timeline-btn" data-idx="${idx}" style="padding:4px 10px;font-size:0.76rem;">
+                                Timeline
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            });
+            univTableBody.innerHTML = html;
+            univTableBody.querySelectorAll('.univ-timeline-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const row = results[Number(btn.getAttribute('data-idx'))];
+                    if (row) openTimelineModal(row);
+                });
+            });
+        } catch (err) {
+            univCountSubtitle.textContent = 'Search error';
+            univTableBody.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:24px;color:#ef4444;">${escapeHtml(err.message)}</td></tr>`;
+        }
+    }
+
+    if (univSearchBtn) {
+        univSearchBtn.addEventListener('click', performUniversalSearch);
+    }
+    if (univSearchInput) {
+        univSearchInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                performUniversalSearch();
+            }
+        });
     }
 
     // --- Quick Track Single AWB Handler ---
@@ -2356,7 +2866,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const reqPayload = {
             tracking_number: awb,
             courier: courier,
-            capture_screenshot: !!state.quickCaptureScreenshot
+            capture_screenshot: !!state.quickCaptureScreenshot,
+            module: getCurrentModule()
         };
         console.log(`%c[QUICK TRACK REQUEST] >>> ${courier} | ${awb}`, 'color: #2563eb; font-weight: bold; font-size: 12px;', reqPayload);
 
@@ -2561,7 +3072,10 @@ document.addEventListener('DOMContentLoaded', () => {
             timelineModal.style.display = 'flex';
 
             try {
-                const res = await fetch(`/api/track/events/${encodeURIComponent(item.tracking_number)}`);
+                const evUrl = item.db_id
+                    ? `/api/track/events/${encodeURIComponent(item.tracking_number)}?db_id=${encodeURIComponent(item.db_id)}`
+                    : `/api/track/events/${encodeURIComponent(item.tracking_number)}`;
+                const res = await fetch(evUrl);
                 if (res.ok) {
                     const data = await res.json();
                     events = data.events || [];
@@ -2901,6 +3415,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const hasSession = await restoreSessionState();
             if (!hasSession) {
                 await loadLatestData();
+            } else {
+                loadCalendarDates(false);
             }
         } catch (err) {
             if (loginErrorMsg) {
@@ -2984,6 +3500,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const hasSession = await restoreSessionState();
                 if (!hasSession) {
                     await loadLatestData();
+                } else {
+                    loadCalendarDates(false);
                 }
             });
         });
@@ -3056,6 +3574,8 @@ document.addEventListener('DOMContentLoaded', () => {
         restoreSessionState().then(hasSession => {
             if (!hasSession) {
                 loadLatestData();
+            } else {
+                loadCalendarDates(false);
             }
         });
     }

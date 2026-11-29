@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="/static/style.css?v=3.4.0">
+    <link rel="stylesheet" href="/static/style.css?v=3.6.0">
     <!-- Lucide Icons CDN -->
     <script src="https://unpkg.com/lucide@latest"></script>
 </head>
@@ -94,6 +94,44 @@
             </div>
 
             <div class="header-actions">
+                <!-- + New Batch Button -->
+                <button type="button" id="new-batch-btn" class="btn-new-batch" title="Start a new upload sheet for today">
+                    <i data-lucide="plus"></i> New
+                </button>
+
+                <!-- Custom Single/Range Calendar Picker -->
+                <div class="custom-cal-wrapper" id="custom-cal-wrapper">
+                    <button type="button" id="cal-trigger-btn" class="cal-trigger-btn" title="Filter synced data by single date or From-To range">
+                        <i data-lucide="calendar"></i>
+                        <span id="cal-display-text">Loading dates...</span>
+                        <i data-lucide="chevron-down" class="cal-caret"></i>
+                    </button>
+                    <div class="custom-cal-popover" id="custom-cal-popover" style="display: none;">
+                        <div class="cal-presets">
+                            <button type="button" class="cal-preset-btn" data-preset="today">Today</button>
+                            <button type="button" class="cal-preset-btn" data-preset="yesterday">Yesterday</button>
+                            <button type="button" class="cal-preset-btn" data-preset="last7">Last 7 Days</button>
+                            <button type="button" class="cal-preset-btn" data-preset="month">This Month</button>
+                        </div>
+                        <div class="cal-header">
+                            <button type="button" id="cal-prev-month" class="cal-nav-btn" title="Previous Month">&lsaquo;</button>
+                            <span id="cal-month-label" class="cal-month-label">November 2026</span>
+                            <button type="button" id="cal-next-month" class="cal-nav-btn" title="Next Month">&rsaquo;</button>
+                        </div>
+                        <div class="cal-weekdays">
+                            <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+                        </div>
+                        <div class="cal-days-grid" id="cal-days-grid"></div>
+                        <div class="cal-footer">
+                            <div class="cal-range-info">
+                                <span>From: <strong id="cal-from-label">-</strong></span>
+                                <span>To: <strong id="cal-to-label">-</strong></span>
+                            </div>
+                            <button type="button" id="cal-apply-btn" class="cal-apply-btn">Apply</button>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Admin Module Switcher (Only visible to Admin) -->
                 <div class="admin-switcher" id="admin-module-switcher" style="display: none;">
                     <span class="switcher-lbl">View:</span>
@@ -241,6 +279,11 @@
                     
                     <!-- Search and Filter Bar -->
                     <div class="filters-bar">
+                        <div class="universal-search-box" title="Search AWB across all saved dates in TiDB">
+                            <i data-lucide="database" class="search-icon"></i>
+                            <input type="text" id="universal-search-input" placeholder="Universal AWB search (all dates)...">
+                            <button type="button" id="universal-search-btn" class="universal-search-btn" title="Search all dates">Search</button>
+                        </div>
                         <div class="search-box">
                             <i data-lucide="search" class="search-icon"></i>
                             <input type="text" id="search-input" placeholder="Search AWB or courier...">
@@ -735,7 +778,41 @@
         </div>
     </div>
 
+    <!-- Universal AWB History Modal -->
+    <div id="universal-history-modal" class="modal-overlay" style="display: none; z-index: 10000;">
+        <div class="modal-content universal-modal-card">
+            <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 14px;">
+                <div>
+                    <h3 style="margin: 0; font-size: 1.1rem; color: #0f172a; font-weight: 700;">
+                        Universal AWB History: <span id="univ-awb-title" style="color: #4f46e5;">-</span>
+                    </h3>
+                    <span id="univ-count-subtitle" style="font-size: 0.82rem; color: #64748b;">Searching across all saved dates...</span>
+                </div>
+                <button type="button" id="univ-modal-close" class="modal-close-btn" style="background: none; border: none; font-size: 1.4rem; cursor: pointer; color: #64748b;">&times;</button>
+            </div>
+            <div class="univ-table-wrap">
+                <table class="results-table univ-results-table">
+                    <thead>
+                        <tr>
+                            <th>Sync Date</th>
+                            <th>Batch</th>
+                            <th>Portal</th>
+                            <th>Courier</th>
+                            <th>AWB No.</th>
+                            <th>Status</th>
+                            <th>Last Location</th>
+                            <th>Timestamp</th>
+                            <th>Last Sync</th>
+                            <th style="text-align: center;">Timeline</th>
+                        </tr>
+                    </thead>
+                    <tbody id="univ-table-body"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
     <!-- Script -->
-    <script src="/static/app.js?v=3.5.6"></script>
+    <script src="/static/app.js?v=3.6.0"></script>
 </body>
 </html>

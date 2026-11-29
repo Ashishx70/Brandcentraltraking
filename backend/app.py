@@ -23,7 +23,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from services.tracking_service import TrackingService
+from services.tidb_service import TiDBService, get_ist_today
 from scrapers.factory import ScraperFactory
+import config
 from config import USERS, SECRET_KEY
 
 app = FastAPI(title="TrackShip API")
@@ -226,7 +228,7 @@ def init_db():
     );
     """)
     # Migration step to add new columns if table already exists
-    for col in ["last_sync", "invoice_no", "order_id", "item_sku", "amt", "screenshot", "platform_status", "channel", "seller_name", "return_date", "return_id", "mp_date", "days_left", "raw_data", "module"]:
+    for col in ["last_sync", "invoice_no", "order_id", "item_sku", "amt", "screenshot", "platform_status", "channel", "seller_name", "return_date", "return_id", "mp_date", "days_left", "raw_data", "module", "batch_id", "sync_date"]:
         try:
             cursor.execute(f"ALTER TABLE shipments ADD COLUMN {col} TEXT;")
         except sqlite3.OperationalError:
@@ -260,6 +262,10 @@ def init_db():
 
 # Initialize DB on startup
 init_db()
+try:
+    TiDBService.init_schema()
+except Exception as _tidb_init_err:
+    print(f"[TiDB] Startup schema note: {_tidb_init_err}")
 
 class StartTrackRequest(BaseModel):
     task_id: str
@@ -292,6 +298,7 @@ class SyncSingleRequest(BaseModel):
     item_sku: Optional[str] = ""
     amt: Optional[str] = ""
     platform_status: Optional[str] = ""
+    batch_id: Optional[str] = ""
     capture_screenshot: Optional[bool] = False
 
 class LoginRequest(BaseModel):
@@ -741,8 +748,11 @@ async def run_tracking_simulation(task_id: str, capture_screenshot: bool = False
     # Retrieve shipments from database
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
     cursor = conn.cursor()
-    cursor.execute("SELECT tracking_number, courier, status, last_location, timestamp, last_sync, screenshot, channel, seller_name, return_date, return_id, mp_date, days_left, invoice_no, order_id, item_sku, amt, platform_status FROM shipments WHERE task_id = ?", (task_id,))
+    cursor.execute("SELECT tracking_number, courier, status, last_location, timestamp, last_sync, screenshot, channel, seller_name, return_date, return_id, mp_date, days_left, invoice_no, order_id, item_sku, amt, platform_status, batch_id, sync_date FROM shipments WHERE task_id = ?", (task_id,))
     rows = cursor.fetchall()
+    cursor.execute("SELECT module FROM tasks WHERE task_id = ?", (task_id,))
+    mod_row = cursor.fetchone()
+    task_mod = (mod_row[0] if mod_row and mod_row[0] else "sale").lower()
     conn.close()
     
     shipments = []
@@ -765,7 +775,9 @@ async def run_tracking_simulation(task_id: str, capture_screenshot: bool = False
             "order_id": r[14] or "",
             "item_sku": r[15] or "",
             "amt": r[16] or "",
-            "platform_status": r[17] or ""
+            "platform_status": r[17] or "",
+            "batch_id": r[18] or task_id,
+            "sync_date": r[19] or ""
         })
 
     if selected_tracking_numbers:
@@ -819,7 +831,45 @@ async def run_tracking_simulation(task_id: str, capture_screenshot: bool = False
     conn.execute("UPDATE tasks SET status = ?, progress = ?, current_action = ? WHERE task_id = ?", ("running", initial_pct, start_action, task_id))
     conn.commit()
     conn.close()
-    
+
+    # Ensure fresh upload batches exist in TiDB before tracking updates flush
+    if TiDBService.is_configured():
+        try:
+            fresh_rows = [s for s in shipments if not s.get("sync_date")]
+            if fresh_rows:
+                eff_mod = task_mod if task_mod in ("sale", "return") else "sale"
+                eff_date = await asyncio.to_thread(TiDBService.upsert_batch_initial, task_id, eff_mod, fresh_rows)
+                for s in fresh_rows:
+                    s["sync_date"] = eff_date
+                    s["batch_id"] = task_id
+                try:
+                    c_upd = sqlite3.connect(DB_PATH, timeout=30.0)
+                    c_upd.execute("UPDATE shipments SET batch_id = COALESCE(NULLIF(batch_id, ''), ?), sync_date = ? WHERE task_id = ? AND (sync_date IS NULL OR sync_date = '')", (task_id, eff_date, task_id))
+                    c_upd.commit()
+                    c_upd.close()
+                except Exception:
+                    pass
+        except Exception as tidb_init_err:
+            print(f"[TiDB] Initial batch upsert warning: {tidb_init_err}")
+
+    tidb_flush_buffer: List[dict] = []
+    tidb_flush_lock = asyncio.Lock()
+
+    async def flush_tidb_buffer(force: bool = False):
+        if not TiDBService.is_configured():
+            return
+        async with tidb_flush_lock:
+            if not tidb_flush_buffer:
+                return
+            if not force and len(tidb_flush_buffer) < 25:
+                return
+            to_send = list(tidb_flush_buffer)
+            tidb_flush_buffer.clear()
+        try:
+            await asyncio.to_thread(TiDBService.update_shipments_batch, task_id, to_send)
+        except Exception as tidb_err:
+            print(f"[TiDB] Batch update warning: {tidb_err}")
+
     # We define progress callback to update SQLite task
     async def progress_callback(progress, current_action, log_message, log_level, shipment=None, record_api: bool = False, skip_shipments_update: bool = False, shipments_batch=None):
         batch_items = shipments_batch if shipments_batch else ([shipment] if shipment else [])
@@ -836,6 +886,9 @@ async def run_tracking_simulation(task_id: str, capture_screenshot: bool = False
                     "last_sync": item.get("last_sync", "-"),
                     "screenshot": item.get("screenshot", "-")
                 })
+            if TiDBService.is_configured():
+                async with tidb_flush_lock:
+                    tidb_flush_buffer.extend(batch_items)
 
         for db_attempt in range(3):
             conn = None
@@ -869,7 +922,7 @@ async def run_tracking_simulation(task_id: str, capture_screenshot: bool = False
                 cursor.execute("INSERT INTO logs (task_id, message, level) VALUES (?, ?, ?)", (task_id, log_message, log_level))
                 conn.commit()
                 conn.close()
-                return
+                break
             except sqlite3.OperationalError as db_lock_err:
                 if conn:
                     try:
@@ -880,7 +933,7 @@ async def run_tracking_simulation(task_id: str, capture_screenshot: bool = False
                     await asyncio.sleep(0.15 * (db_attempt + 1))
                     continue
                 print("progress_callback DB error:", db_lock_err)
-                return
+                break
             except Exception as db_err:
                 if conn:
                     try:
@@ -888,7 +941,9 @@ async def run_tracking_simulation(task_id: str, capture_screenshot: bool = False
                     except Exception:
                         pass
                 print("progress_callback DB error:", db_err)
-                return
+                break
+
+        await flush_tidb_buffer(force=bool(skip_shipments_update))
 
     try:
         run_state = await TrackingService.track_shipments(
@@ -899,6 +954,7 @@ async def run_tracking_simulation(task_id: str, capture_screenshot: bool = False
             completed_offset=completed_offset,
             grand_total=grand_total
         )
+        await flush_tidb_buffer(force=True)
         conn = sqlite3.connect(DB_PATH, timeout=30.0)
         if run_state == "paused":
             conn.execute("UPDATE tasks SET status = ? WHERE task_id = ?", ("paused", task_id))
@@ -907,6 +963,7 @@ async def run_tracking_simulation(task_id: str, capture_screenshot: bool = False
         conn.commit()
         conn.close()
     except asyncio.CancelledError:
+        await flush_tidb_buffer(force=True)
         print(f"[*] Task {task_id} was cancelled by user delete/clear. Releasing all worker slots immediately.")
         try:
             conn = sqlite3.connect(DB_PATH, timeout=30.0)
@@ -934,6 +991,7 @@ class QuerySingleRequest(BaseModel):
     tracking_number: str
     courier: str
     capture_screenshot: Optional[bool] = False
+    module: Optional[str] = "sale"
 
 @app.post('/api/track/query_single')
 async def query_single_shipment(body: QuerySingleRequest):
@@ -993,6 +1051,28 @@ async def query_single_shipment(body: QuerySingleRequest):
     today_api_calls = cursor.fetchone()[0]
     conn.commit()
     conn.close()
+
+    if TiDBService.is_configured():
+        try:
+            from datetime import datetime
+            today_str = get_ist_today().isoformat()
+            q_batch_id = f"quick_{today_str}"
+            q_mod = (body.module or "sale").strip().lower()
+            if q_mod not in ("sale", "return"):
+                q_mod = "sale"
+            q_item = {
+                "tracking_number": awb,
+                "courier": courier,
+                "status": status,
+                "last_location": last_location,
+                "timestamp": timestamp,
+                "last_sync": datetime.now().strftime("%d-%m-%Y %I:%M:%S %p"),
+                "screenshot": screenshot,
+                "events": events,
+            }
+            await asyncio.to_thread(TiDBService.upsert_batch_initial, q_batch_id, q_mod, [q_item], today_str)
+        except Exception as _q_err:
+            print(f"[TiDB] Quick track save warning: {_q_err}")
     
     return {
         "tracking_number": awb,
@@ -1025,15 +1105,13 @@ async def start_tracking(body: StartTrackRequest, background_tasks: BackgroundTa
     if body.shipments:
         cursor.execute("SELECT tracking_number FROM shipments WHERE task_id = ?", (task_id,))
         existing_awbs = set(r[0] for r in cursor.fetchall())
+        new_rows_sql = []
         for s in body.shipments:
             raw_awb = s.get("tracking_number")
             if raw_awb:
                 awb = clean_tracking_number(raw_awb)
                 if awb and awb not in existing_awbs:
-                    cursor.execute("""
-                    INSERT INTO shipments (task_id, channel, seller_name, return_date, return_id, mp_date, days_left, invoice_no, order_id, item_sku, amt, tracking_number, courier, platform_status, status, last_location, timestamp, last_sync, screenshot, raw_data)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, (
+                    new_rows_sql.append((
                         task_id,
                         s.get("channel", ""),
                         s.get("seller_name", ""),
@@ -1053,9 +1131,16 @@ async def start_tracking(body: StartTrackRequest, background_tasks: BackgroundTa
                         s.get("timestamp", "-"),
                         s.get("last_sync", "-"),
                         s.get("screenshot", "-"),
-                        json.dumps(s.get("events", []))
+                        json.dumps(s.get("events", [])),
+                        s.get("batch_id", "") or task_id,
+                        s.get("sync_date", "") or ""
                     ))
                     existing_awbs.add(awb)
+        if new_rows_sql:
+            cursor.executemany("""
+            INSERT INTO shipments (task_id, channel, seller_name, return_date, return_id, mp_date, days_left, invoice_no, order_id, item_sku, amt, tracking_number, courier, platform_status, status, last_location, timestamp, last_sync, screenshot, raw_data, batch_id, sync_date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, new_rows_sql)
     elif not exists:
         conn.close()
         raise HTTPException(status_code=404, detail="Task ID not found")
@@ -1232,6 +1317,23 @@ async def sync_single_shipment(body: SyncSingleRequest):
 
         conn.commit()
         conn.close()
+
+        if TiDBService.is_configured():
+            try:
+                eff_bid = (body.batch_id or "").strip() or task_id
+                await asyncio.to_thread(TiDBService.update_shipments_batch, eff_bid, [{
+                    "batch_id": eff_bid,
+                    "tracking_number": awb,
+                    "courier": courier,
+                    "status": result.get("status"),
+                    "last_location": result.get("last_location"),
+                    "timestamp": result.get("timestamp"),
+                    "last_sync": last_sync_str,
+                    "screenshot": final_screenshot,
+                    "events": events,
+                }])
+            except Exception as _s_err:
+                print(f"[TiDB] Single sync update warning: {_s_err}")
         
         return {
             "status": result.get("status"),
@@ -1247,8 +1349,16 @@ async def sync_single_shipment(body: SyncSingleRequest):
 
 
 @app.get('/api/track/events/{awb}')
-async def get_shipment_events(awb: str):
+async def get_shipment_events(awb: str, db_id: Optional[int] = None):
     clean_awb = awb.strip()
+    if db_id is not None and TiDBService.is_configured():
+        try:
+            tidb_ev = await asyncio.to_thread(TiDBService.get_row_events, db_id, None)
+            if tidb_ev:
+                return tidb_ev
+        except Exception:
+            pass
+
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute("SELECT raw_data, courier, status, last_location, timestamp, screenshot FROM shipments WHERE tracking_number = ? ORDER BY id DESC LIMIT 1", (clean_awb,))
@@ -1261,7 +1371,15 @@ async def get_shipment_events(awb: str):
             events = json.loads(row[0])
         except Exception:
             events = []
-            
+
+    if (not row or not events) and TiDBService.is_configured():
+        try:
+            tidb_ev = await asyncio.to_thread(TiDBService.get_row_events, None, clean_awb)
+            if tidb_ev:
+                return tidb_ev
+        except Exception:
+            pass
+
     return {
         "tracking_number": clean_awb,
         "courier": row[1] if row else "",
@@ -1931,3 +2049,147 @@ async def clear_all_data(module: Optional[str] = None):
     conn.commit()
     conn.close()
     return {"status": "cleared", "module": module or "all", "cancelled_tasks": cancelled_tasks}
+
+
+def _get_today_api_calls() -> int:
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cur = conn.cursor()
+        cur.execute("SELECT COUNT(*) FROM api_usage WHERE timestamp >= datetime('now', 'start of day');")
+        cnt = cur.fetchone()[0]
+        conn.close()
+        return int(cnt or 0)
+    except Exception:
+        return 0
+
+
+@app.get('/api/history/dates')
+async def history_available_dates(module: str = "all"):
+    """Return IST today, default date (today or latest previous date), and all dates with saved TiDB rows."""
+    if not TiDBService.is_configured():
+        today_str = get_ist_today().isoformat()
+        return {"today": today_str, "default_date": today_str, "dates": [], "tidb_enabled": False}
+    try:
+        info = await asyncio.to_thread(TiDBService.get_available_dates, module)
+        info["tidb_enabled"] = True
+        return info
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"TiDB dates error: {str(e)}")
+
+
+@app.get('/api/history/default')
+async def history_default_load(module: str = "all"):
+    """
+    On app open:
+    - If today (IST) has data in TiDB -> load today's shipments.
+    - Else -> load latest previous date's shipments from TiDB.
+    """
+    today_str = get_ist_today().isoformat()
+    today_api_calls = _get_today_api_calls()
+    if not TiDBService.is_configured():
+        return {
+            "today": today_str,
+            "default_date": today_str,
+            "dates": [],
+            "shipments": [],
+            "stats": {"total": 0, "delivered": 0, "transit": 0, "failed": 0, "api_calls": today_api_calls},
+            "total_count": 0,
+            "has_more": False,
+            "tidb_enabled": False,
+        }
+    try:
+        info = await asyncio.to_thread(TiDBService.get_available_dates, module)
+        default_date = info.get("default_date") or today_str
+        dates = info.get("dates") or []
+        has_data_for_default = any(d["date"] == default_date for d in dates)
+        if not has_data_for_default:
+            return {
+                "today": info.get("today", today_str),
+                "default_date": default_date,
+                "dates": dates,
+                "shipments": [],
+                "stats": {"total": 0, "delivered": 0, "transit": 0, "failed": 0, "api_calls": today_api_calls},
+                "total_count": 0,
+                "has_more": False,
+                "tidb_enabled": True,
+            }
+
+        res = await asyncio.to_thread(TiDBService.load_shipments_by_date_range, default_date, default_date, module, 0, 15000)
+        stats = res.get("stats", {"total": 0, "delivered": 0, "transit": 0, "failed": 0})
+        stats["api_calls"] = today_api_calls
+        return {
+            "today": info.get("today", today_str),
+            "default_date": default_date,
+            "dates": dates,
+            "shipments": res.get("shipments", []),
+            "stats": stats,
+            "total_count": res.get("total_count", 0),
+            "has_more": res.get("has_more", False),
+            "tidb_enabled": True,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"TiDB default load error: {str(e)}")
+
+
+@app.get('/api/history/shipments')
+async def history_shipments_by_range(
+    start_date: str,
+    end_date: Optional[str] = None,
+    module: str = "all",
+    offset: int = 0,
+    limit: int = 15000,
+):
+    """Load shipments for single date or From-To range from TiDB (memory-safe chunked limit)."""
+    if not TiDBService.is_configured():
+        return {"shipments": [], "stats": {"total": 0, "delivered": 0, "transit": 0, "failed": 0, "api_calls": _get_today_api_calls()}, "total_count": 0, "has_more": False}
+    try:
+        res = await asyncio.to_thread(
+            TiDBService.load_shipments_by_date_range,
+            start_date,
+            end_date or start_date,
+            module,
+            offset,
+            limit,
+        )
+        res["stats"]["api_calls"] = _get_today_api_calls()
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"TiDB range load error: {str(e)}")
+
+
+@app.get('/api/history/search')
+async def history_universal_search(q: str, module: str = "all", limit: int = 200):
+    """Universal AWB search across all saved dates in TiDB."""
+    if not TiDBService.is_configured():
+        return {"query": q, "results": [], "count": 0}
+    try:
+        results = await asyncio.to_thread(TiDBService.search_awb_history, q, module, limit)
+        return {"query": q, "results": results, "count": len(results)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"TiDB search error: {str(e)}")
+
+
+@app.get('/api/history/events/{db_id}')
+async def history_row_events(db_id: int):
+    """On-demand timeline events lookup for any historical TiDB row."""
+    if not TiDBService.is_configured():
+        raise HTTPException(status_code=404, detail="TiDB not configured")
+    res = await asyncio.to_thread(TiDBService.get_row_events, db_id, None)
+    if not res:
+        raise HTTPException(status_code=404, detail="History record not found")
+    return res
+
+
+@app.post('/api/db/cleanup')
+@app.get('/api/db/cleanup')
+async def tidb_monthly_cleanup(request: Request, secret: Optional[str] = None):
+    """Secured endpoint for Google Apps Script 8:00 PM IST daily cleanup."""
+    provided = (secret or request.headers.get("X-Cleanup-Secret") or "").strip()
+    expected = getattr(config, "CLEANUP_SECRET", "").strip()
+    if not expected or provided != expected:
+        raise HTTPException(status_code=403, detail="Invalid cleanup secret")
+    try:
+        res = await asyncio.to_thread(TiDBService.cleanup_expired_data)
+        return {"status": "ok", **res}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"TiDB cleanup error: {str(e)}")
