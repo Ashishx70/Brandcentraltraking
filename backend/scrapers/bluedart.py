@@ -2,100 +2,95 @@ from .base import BaseScraper
 import asyncio
 import os
 import re
-import urllib.request
+import time
+import threading
+import requests
+from requests.adapters import HTTPAdapter
+import urllib3
 from datetime import datetime
 
-def fetch_bluedart(awb: str) -> dict:
-    url = f"https://www.bluedart.com/trackdartresult?trackFor=0&trackNo={awb}"
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+_bluedart_lock = threading.Lock()
+_bluedart_session = None
+
+def _get_bluedart_session() -> requests.Session:
+    global _bluedart_session
+    with _bluedart_lock:
+        if _bluedart_session is None:
+            s = requests.Session()
+            adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+            s.mount("https://", adapter)
+            s.mount("http://", adapter)
+            _bluedart_session = s
+        return _bluedart_session
+
+def _fetch_bluedart_html(track_no_param: str) -> tuple[str | None, str | None]:
+    url = f"https://www.bluedart.com/trackdartresult?trackFor=0&trackNo={track_no_param}"
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
     }
-    
-    import ssl
-    context = ssl._create_unverified_context()
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, context=context, timeout=12) as response:
-        html = response.read().decode('utf-8', errors='ignore')
-        
-    if "No record found" in html or "Invalid Waybill" in html or "No records found" in html or "No information is available" in html:
-        return {
-            "status": "Invalid AWB / Not Found",
-            "last_location": "No tracking data available",
-            "timestamp": "-",
-            "screenshot": "-",
-            "events": []
-        }
-        
+    session = _get_bluedart_session()
+    last_status = None
+    last_err = None
+    for attempt in range(3):
+        try:
+            r = session.get(url, headers=headers, timeout=15, verify=False)
+            last_status = r.status_code
+            if r.status_code == 200:
+                return r.text, None
+            if r.status_code in (403, 429, 500, 502, 503, 504) and attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
+                continue
+            return None, f"BlueDart HTTP {r.status_code}"
+        except Exception as e:
+            last_err = e
+            if attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
+                continue
+            return None, f"BlueDart network error: {str(e)[:80]}"
+    detail = f"BlueDart HTTP {last_status}" if last_status else f"BlueDart error: {str(last_err)[:80]}"
+    return None, detail
+
+def _parse_bluedart_tables(root_node) -> dict:
     events = []
     status = ""
     last_location = ""
     timestamp = "-"
     summary_status = ""
-    new_waybill = ""
 
-    try:
-        from bs4 import BeautifulSoup
-    except ImportError:
-        BeautifulSoup = None
+    tables = root_node.find_all("table")
+    for table in tables:
+        for r in table.find_all("tr"):
+            cols = [c.get_text(strip=True) for c in r.find_all(["td", "th"])]
+            if len(cols) == 2:
+                k, v = cols[0].lower(), cols[1]
+                if "status" in k and not summary_status:
+                    summary_status = v
 
-    if BeautifulSoup:
-        soup = BeautifulSoup(html, "html.parser")
-        tables = soup.find_all("table")
-
-        for table in tables:
-            rows = table.find_all("tr")
-            for r in rows:
-                cols = [c.get_text(strip=True) for c in r.find_all(["td", "th"])]
-                if len(cols) == 2:
-                    k, v = cols[0].lower(), cols[1]
-                    if "status" in k and not summary_status:
-                        summary_status = v
-                    if "new waybill" in k and not new_waybill:
-                        new_waybill = v
-
-        for table in tables:
-            text = table.get_text()
-            if "Status and Scans" in text or ("Location" in text and "Details" in text and "Date" in text):
-                for r in table.find_all("tr"):
-                    tds = r.find_all("td")
-                    if len(tds) >= 4:
-                        loc = tds[0].get_text(strip=True)
-                        det = tds[1].get_text(strip=True)
-                        d_str = tds[2].get_text(strip=True)
-                        t_str = tds[3].get_text(strip=True)
-                        if det and d_str and det.lower() != "details":
-                            full_time = f"{d_str} {t_str}".strip()
-                            try:
-                                dt = datetime.strptime(full_time, "%d %b %Y %H:%M")
-                                formatted_time = dt.strftime("%d-%b-%Y %I:%M %p")
-                            except Exception:
-                                formatted_time = full_time
-                            events.append({
-                                "time": formatted_time,
-                                "status": det,
-                                "location": loc
-                            })
-    else:
-        # Fallback regex parsing
-        idx = html.find("Status and Scans")
-        search_html = html[idx:] if idx != -1 else html
-        row_matches = re.finditer(r'<tr[^>]*>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>', search_html, re.DOTALL | re.IGNORECASE)
-        for m in row_matches:
-            cols = [re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', c)).strip() for c in m.groups()]
-            loc, det, d_str, t_str = cols[0], cols[1], cols[2], cols[3]
-            if det and d_str and det.lower() != "details":
-                full_time = f"{d_str} {t_str}".strip()
-                try:
-                    dt = datetime.strptime(full_time, "%d %b %Y %H:%M")
-                    formatted_time = dt.strftime("%d-%b-%Y %I:%M %p")
-                except Exception:
-                    formatted_time = full_time
-                events.append({
-                    "time": formatted_time,
-                    "status": det,
-                    "location": loc
-                })
+    for table in tables:
+        text = table.get_text()
+        if "Status and Scans" in text or ("Location" in text and "Details" in text and "Date" in text):
+            for r in table.find_all("tr"):
+                tds = r.find_all("td")
+                if len(tds) >= 4:
+                    loc = tds[0].get_text(strip=True)
+                    det = tds[1].get_text(strip=True)
+                    d_str = tds[2].get_text(strip=True)
+                    t_str = tds[3].get_text(strip=True)
+                    if det and d_str and det.lower() != "details":
+                        full_time = f"{d_str} {t_str}".strip()
+                        try:
+                            dt = datetime.strptime(full_time, "%d %b %Y %H:%M")
+                            formatted_time = dt.strftime("%d-%b-%Y %I:%M %p")
+                        except Exception:
+                            formatted_time = full_time
+                        events.append({
+                            "time": formatted_time,
+                            "status": det,
+                            "location": loc
+                        })
 
     if events:
         latest = events[0]
@@ -119,7 +114,6 @@ def fetch_bluedart(awb: str) -> dict:
 
         last_location = f"{loc_text} ({status_text})" if loc_text else status_text
 
-    # Check summary status
     if summary_status:
         sm_lower = summary_status.lower()
         if "return" in sm_lower or "rto" in sm_lower:
@@ -131,7 +125,6 @@ def fetch_bluedart(awb: str) -> dict:
             else:
                 status = summary_status
 
-    # Deduplicate events while preserving order
     unique_events = []
     seen = set()
     for ev in events:
@@ -146,6 +139,113 @@ def fetch_bluedart(awb: str) -> dict:
         "timestamp": timestamp,
         "screenshot": "-",
         "events": unique_events
+    }
+
+def fetch_bluedart_batch(awbs: list[str]) -> dict[str, dict]:
+    """Fetch up to ~10 BlueDart AWBs in a single GET request using comma-separated trackNo."""
+    clean_list = [str(a).strip() for a in awbs if str(a).strip()]
+    if not clean_list:
+        return {}
+    if len(clean_list) == 1:
+        return {clean_list[0]: fetch_bluedart(clean_list[0])}
+
+    html, err_detail = _fetch_bluedart_html(",".join(clean_list))
+    if html is None:
+        return {
+            a: {
+                "status": "Retry Needed (Rate Limit)",
+                "last_location": err_detail or "BlueDart error",
+                "timestamp": "-",
+                "screenshot": "-",
+                "events": [],
+                "retryable": True
+            }
+            for a in clean_list
+        }
+
+    try:
+        from bs4 import BeautifulSoup
+    except ImportError:
+        return {a: fetch_bluedart(a) for a in clean_list}
+
+    soup = BeautifulSoup(html, "html.parser")
+    results = {}
+    for awb in clean_list:
+        section = soup.find(id=f"AWB{awb}") or soup.find(id=f"{awb}-rdrmv") or soup.find(id=f"SHIP{awb}")
+        if section is None:
+            results[awb] = fetch_bluedart(awb)
+            continue
+        sec_text = section.get_text(" ", strip=True)
+        if any(msg in sec_text for msg in ("No record found", "Invalid Waybill", "No records found", "No information is available")):
+            results[awb] = {
+                "status": "Invalid AWB / Not Found",
+                "last_location": "No tracking data available",
+                "timestamp": "-",
+                "screenshot": "-",
+                "events": []
+            }
+        else:
+            results[awb] = _parse_bluedart_tables(section)
+    return results
+
+def fetch_bluedart(awb: str) -> dict:
+    html, err_detail = _fetch_bluedart_html(str(awb).strip())
+    if html is None:
+        return {
+            "status": "Retry Needed (Rate Limit)",
+            "last_location": err_detail or "BlueDart error",
+            "timestamp": "-",
+            "screenshot": "-",
+            "events": [],
+            "retryable": True
+        }
+
+    if "No record found" in html or "Invalid Waybill" in html or "No records found" in html or "No information is available" in html:
+        return {
+            "status": "Invalid AWB / Not Found",
+            "last_location": "No tracking data available",
+            "timestamp": "-",
+            "screenshot": "-",
+            "events": []
+        }
+
+    try:
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html, "html.parser")
+        section = soup.find(id=f"AWB{str(awb).strip()}") or soup
+        return _parse_bluedart_tables(section)
+    except ImportError:
+        pass
+
+    events = []
+    status = ""
+    last_location = ""
+    timestamp = "-"
+    idx = html.find("Status and Scans")
+    search_html = html[idx:] if idx != -1 else html
+    row_matches = re.finditer(r'<tr[^>]*>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>\s*<td[^>]*>(.*?)</td>', search_html, re.DOTALL | re.IGNORECASE)
+    for m in row_matches:
+        cols = [re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', c)).strip() for c in m.groups()]
+        loc, det, d_str, t_str = cols[0], cols[1], cols[2], cols[3]
+        if det and d_str and det.lower() != "details":
+            full_time = f"{d_str} {t_str}".strip()
+            try:
+                dt = datetime.strptime(full_time, "%d %b %Y %H:%M")
+                formatted_time = dt.strftime("%d-%b-%Y %I:%M %p")
+            except Exception:
+                formatted_time = full_time
+            events.append({"time": formatted_time, "status": det, "location": loc})
+    if events:
+        latest = events[0]
+        status = latest["status"]
+        last_location = f"{latest['location']} ({status})" if latest["location"] else status
+        timestamp = latest["time"]
+    return {
+        "status": status or "Pending",
+        "last_location": last_location or "Awaiting scan",
+        "timestamp": timestamp,
+        "screenshot": "-",
+        "events": events
     }
 
 class BlueDartScraper(BaseScraper):
@@ -295,7 +395,8 @@ class BlueDartScraper(BaseScraper):
                 "last_location": f"Error: {str(e)}",
                 "timestamp": "-",
                 "screenshot": "-",
-                "events": []
+                "events": [],
+                "retryable": True
             }
 
 

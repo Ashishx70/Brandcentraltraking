@@ -266,6 +266,12 @@ class StartTrackRequest(BaseModel):
     shipments: Optional[List[dict]] = None
     capture_screenshot: Optional[bool] = False
     selected_tracking_numbers: Optional[List[str]] = None
+    is_resume: Optional[bool] = False
+    completed_offset: Optional[int] = None
+    grand_total: Optional[int] = None
+
+class StopTrackingRequest(BaseModel):
+    task_id: str
 
 class DownloadScreenshotsRequest(BaseModel):
     task_id: Optional[str] = None
@@ -343,30 +349,34 @@ def clean_date_str(val) -> str:
         return f"{parts[2]}-{parts[1]}-{parts[0]}"
     return s
 
-def clean_tracking_number(awb_val) -> str:
-    if pd.isna(awb_val):
+def clean_numeric_str(val) -> str:
+    """Normalize numeric IDs/AWBs without losing precision on long digit strings."""
+    if val is None or (isinstance(val, float) and pd.isna(val)):
         return ""
-    s = str(awb_val).strip()
-    if not s:
+    s = str(val).strip()
+    if not s or s.lower() in ("nan", "none", "null"):
         return ""
-        
-    # If string contains scientific notation (e.g. 1.95e+14)
+    if s.isdigit():
+        return s
+    if s.endswith(".0") and s[:-2].lstrip("-").isdigit():
+        return s[:-2]
     if 'e' in s.lower():
         try:
-            val = float(s)
-            return str(int(val)) if val.is_integer() else f"{val:.0f}"
+            fval = float(s)
+            return str(int(fval)) if fval.is_integer() else f"{fval:.0f}"
         except ValueError:
             pass
-            
-    # If float-like (e.g. 195042600200336.0)
-    try:
-        val = float(s)
-        if val.is_integer():
-            return str(int(val))
-    except ValueError:
-        pass
-        
+    if '.' in s:
+        try:
+            fval = float(s)
+            if fval.is_integer():
+                return str(int(fval))
+        except ValueError:
+            pass
     return s
+
+def clean_tracking_number(awb_val) -> str:
+    return clean_numeric_str(awb_val)
 
 def normalize_awb_key(awb_val) -> str:
     if awb_val is None or (isinstance(awb_val, float) and pd.isna(awb_val)):
@@ -409,8 +419,8 @@ def normalize_courier_name(raw_courier: str, awb: str = "") -> str:
         awb_len = len(awb_clean)
         p2 = awb_clean[:2]
 
-        # 1. BlueDart: Length 11, prefix in ('76', '65', '78', '82')
-        if awb_len == 11 and p2 in ['76', '65', '78', '82']:
+        # 1. BlueDart: Length 11, prefix in ('75', '76', '65', '78', '82')
+        if awb_len == 11 and p2 in ['75', '76', '65', '78', '82']:
             return "BlueDart"
 
         # 2. Delhivery: 15 (21, 19), 13 (59, 48), 14 (59)
@@ -443,6 +453,100 @@ def normalize_courier_name(raw_courier: str, awb: str = "") -> str:
     # Otherwise mark as Unassigned so system prompts the user
     return "Unassigned"
 
+UPLOAD_HEADER_KEYWORDS = {
+    'channel', 'channels', 'sales channel', 'platform',
+    'seller name', 'seller_name', 'seller', 'vendor', 'sellername',
+    'return date', 'return_date', 'ret date', 'ret_date',
+    'return id', 'return_id', 'returnid', 'ret id', 'ret_id',
+    'mp date', 'mp_date', 'marketplace date',
+    'days left', 'days_left', 'day left', 'day_left',
+    'invoice no', 'invoice_no', 'invoice no.', 'invoice', 'fwd invoice no',
+    'order id', 'order_id', 'orderid', 'fwd seller order id',
+    'item sku', 'item_sku', 'itemsku', 'sku',
+    'amt', 'amt.', 'amount',
+    'awb', 'awb no', 'awb no.', 'awb number', 'tracking number', 'tracking_number', 'tracking no', 'tracking_no',
+    'courier', 'courier partner', 'courier_partner', 'courier name',
+    'platform status', 'platform_status', 'status'
+}
+
+def _read_raw_table(contents: bytes, ext: str) -> List[List[str]]:
+    """Read CSV, XLSX, or legacy/compatibility XLS bytes into normalized string rows."""
+    if ext == '.csv':
+        try:
+            decoded = contents.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            decoded = contents.decode('latin-1')
+        return [[str(c).strip() for c in row] for row in csv.reader(io.StringIO(decoded))]
+
+    try:
+        df = pd.read_excel(io.BytesIO(contents), header=None, dtype=str)
+        return [
+            ["" if pd.isna(val) else str(val).strip() for val in row]
+            for row in df.values.tolist()
+        ]
+    except Exception:
+        if ext != '.xls':
+            raise
+
+    # Legacy/compatibility .xls exports (e.g. DropshipRTVDetails) can trigger CompDocError
+    import xlrd
+    wb = xlrd.open_workbook(file_contents=contents, ignore_workbook_corruption=True)
+    sh = wb.sheet_by_index(0)
+    rows: List[List[str]] = []
+    for r in range(sh.nrows):
+        row_vals: List[str] = []
+        for c in range(sh.ncols):
+            ctype = sh.cell_type(r, c)
+            val = sh.cell_value(r, c)
+            if ctype == xlrd.XL_CELL_DATE:
+                try:
+                    dt = xlrd.xldate_as_datetime(val, wb.datemode)
+                    row_vals.append(dt.strftime("%Y-%m-%d"))
+                except Exception:
+                    row_vals.append(str(val).strip())
+            elif ctype == xlrd.XL_CELL_NUMBER:
+                row_vals.append(str(int(val)) if float(val).is_integer() else str(val).strip())
+            else:
+                row_vals.append(str(val).strip())
+        rows.append(row_vals)
+    return rows
+
+def _extract_row_dicts(raw_rows: List[List[str]]) -> tuple[List[dict], bool]:
+    """Detect header row (handles title banners) and identify Dropship RTV reports."""
+    if not raw_rows:
+        return [], False
+
+    best_idx = 0
+    best_score = -1
+    for idx, row in enumerate(raw_rows[:10]):
+        score = sum(1 for cell in row if cell.strip().lower() in UPLOAD_HEADER_KEYWORDS)
+        if score > best_score:
+            best_score = score
+            best_idx = idx
+
+    headers = [str(cell).strip() for cell in raw_rows[best_idx]]
+    header_set = {h.lower() for h in headers if h}
+    pre_header_text = " ".join(
+        cell.lower() for row in raw_rows[:best_idx] for cell in row if cell
+    )
+    has_rtv_columns = (
+        'days left' in header_set
+        and any(col in header_set for col in ('fwd invoice no', 'fwd seller order id', 'fwd awb', 'tracking no'))
+    )
+    is_rtv_report = ("dropship rtv" in pre_header_text) or has_rtv_columns
+
+    row_dicts: List[dict] = []
+    for row in raw_rows[best_idx + 1:]:
+        if not any(str(cell).strip() for cell in row):
+            continue
+        row_dict = {
+            headers[i]: row[i]
+            for i in range(min(len(headers), len(row)))
+            if headers[i]
+        }
+        row_dicts.append(row_dict)
+    return row_dicts, is_rtv_report
+
 @app.post('/api/upload')
 async def upload_file(file: UploadFile = File(...), module: str = Form("general")):
     filename = file.filename
@@ -460,99 +564,65 @@ async def upload_file(file: UploadFile = File(...), module: str = Form("general"
     return_id_aliases = ['return id', 'return_id', 'returnid', 'ret id', 'ret_id', 'return order id', 'return_order_id', 'ret_order_id', 'return #', 'ret #']
     mp_date_aliases = ['mp date', 'mp_date', 'marketplace date', 'mp date.', 'marketplace_date']
     days_left_aliases = ['days left', 'days_left', 'days', 'daysleft', 'day left', 'day_left']
-    invoice_aliases = ['invoice no', 'invoice_no', 'invoice no.', 'invoice', 'invoice number', 'inv no', 'inv_no', 'invoice#', 'inv']
-    order_id_aliases = ['order id', 'order_id', 'orderid', 'order no', 'order_no', 'order no.', 'order number', 'order #', 'suborder id', 'suborder_id']
+    invoice_aliases = ['invoice no', 'invoice_no', 'invoice no.', 'fwd invoice no', 'invoice', 'invoice number', 'inv no', 'inv_no', 'invoice#', 'inv']
+    order_id_aliases = ['order id', 'order_id', 'orderid', 'fwd seller order id', 'order no', 'order_no', 'order no.', 'order number', 'order #', 'suborder id', 'suborder_id']
     item_sku_aliases = ['item sku', 'item_sku', 'itemsku', 'sku', 'sku id', 'sku_id', 'product sku', 'seller sku', 'style id']
     amt_aliases = ['amt', 'amt.', 'amount', 'invoice amt', 'total amt', 'order amt', 'price', 'value', 'net amt']
     awb_aliases = ['awb', 'awb no', 'awb no.', 'awb number', 'tracking number', 'tracking_number', 'tracking no', 'tracking_no', 'tracking #', 'waybill']
     courier_aliases = ['courier', 'courier partner', 'courier_partner', 'courier name', 'courier_name', 'partner', 'logistic', 'logistics']
-    platform_status_aliases = ['platform status', 'platform_status', 'order status', 'order_status', 'platform status name', 'platform_status_name']
+    platform_status_aliases = ['platform status', 'platform_status', 'order status', 'order_status', 'platform status name', 'platform_status_name', 'status']
+
+    is_rtv_report = False
+    total_source_rows = 0
 
     try:
-        if ext == '.csv':
-            decoded = contents.decode('utf-8')
-            csv_reader = csv.DictReader(io.StringIO(decoded))
-            for row in csv_reader:
-                channel = find_col_value(row, channel_aliases)
-                seller_name = find_col_value(row, seller_name_aliases)
-                return_date = clean_date_str(find_col_value(row, return_date_aliases))
-                return_id = find_col_value(row, return_id_aliases)
-                mp_date = clean_date_str(find_col_value(row, mp_date_aliases))
-                days_left = find_col_value(row, days_left_aliases)
-                invoice = find_col_value(row, invoice_aliases)
-                order_id = find_col_value(row, order_id_aliases)
-                item_sku = find_col_value(row, item_sku_aliases)
-                amt = find_col_value(row, amt_aliases)
-                awb = find_col_value(row, awb_aliases)
-                courier = find_col_value(row, courier_aliases)
-                platform_status = find_col_value(row, platform_status_aliases)
-                
-                if awb:
-                    clean_awb = clean_tracking_number(awb)
-                    if clean_awb:
-                        norm_courier = normalize_courier_name(courier, clean_awb)
-                        shipments.append({
-                            "channel": channel,
-                            "seller_name": seller_name,
-                            "return_date": return_date,
-                            "return_id": return_id,
-                            "mp_date": mp_date,
-                            "days_left": days_left,
-                            "invoice_no": invoice,
-                            "order_id": order_id,
-                            "item_sku": item_sku,
-                            "amt": amt,
-                            "tracking_number": clean_awb,
-                            "courier": norm_courier,
-                            "platform_status": platform_status,
-                            "status": "Pending",
-                            "last_location": "Awaiting scan",
-                            "timestamp": "-",
-                            "last_sync": "-",
-                            "screenshot": "-"
-                        })
-        else:
-            df = pd.read_excel(io.BytesIO(contents), dtype=str)
-            for _, row in df.iterrows():
-                # row can be converted to dict to use find_col_value
-                row_dict = row.to_dict()
-                channel = find_col_value(row_dict, channel_aliases)
-                seller_name = find_col_value(row_dict, seller_name_aliases)
-                return_date = clean_date_str(find_col_value(row_dict, return_date_aliases))
-                return_id = find_col_value(row_dict, return_id_aliases)
-                mp_date = clean_date_str(find_col_value(row_dict, mp_date_aliases))
-                days_left = find_col_value(row_dict, days_left_aliases)
-                invoice = find_col_value(row_dict, invoice_aliases)
-                order_id = find_col_value(row_dict, order_id_aliases)
-                item_sku = find_col_value(row_dict, item_sku_aliases)
-                amt = find_col_value(row_dict, amt_aliases)
-                awb = find_col_value(row_dict, awb_aliases)
-                courier = find_col_value(row_dict, courier_aliases)
-                platform_status = find_col_value(row_dict, platform_status_aliases)
-                
-                if awb and str(awb).strip():
-                    clean_awb = clean_tracking_number(awb)
-                    norm_courier = normalize_courier_name(courier, clean_awb)
-                    shipments.append({
-                        "channel": channel,
-                        "seller_name": seller_name,
-                        "return_date": return_date,
-                        "return_id": return_id,
-                        "mp_date": mp_date,
-                        "days_left": days_left,
-                        "invoice_no": invoice,
-                        "order_id": order_id,
-                        "item_sku": item_sku,
-                        "amt": amt,
-                        "tracking_number": clean_awb,
-                        "courier": norm_courier,
-                        "platform_status": platform_status,
-                        "status": "Pending",
-                        "last_location": "Awaiting scan",
-                        "timestamp": "-",
-                        "last_sync": "-",
-                        "screenshot": "-"
-                    })
+        raw_rows = _read_raw_table(contents, ext)
+        row_dicts, is_rtv_report = _extract_row_dicts(raw_rows)
+        total_source_rows = len(row_dicts)
+
+        for row in row_dicts:
+            days_left = find_col_value(row, days_left_aliases)
+            awb = find_col_value(row, awb_aliases)
+            if not awb or not str(awb).strip():
+                continue
+
+            clean_awb = clean_tracking_number(awb)
+            if not clean_awb:
+                continue
+
+            channel = find_col_value(row, channel_aliases)
+            seller_name = find_col_value(row, seller_name_aliases)
+            return_date = clean_date_str(find_col_value(row, return_date_aliases))
+            return_id = clean_numeric_str(find_col_value(row, return_id_aliases))
+            mp_date = clean_date_str(find_col_value(row, mp_date_aliases))
+            invoice = find_col_value(row, invoice_aliases)
+            order_id = clean_numeric_str(find_col_value(row, order_id_aliases))
+            item_sku = find_col_value(row, item_sku_aliases)
+            amt = "" if is_rtv_report else find_col_value(row, amt_aliases)
+            courier = find_col_value(row, courier_aliases)
+            platform_status = find_col_value(row, platform_status_aliases)
+            norm_courier = normalize_courier_name(courier, clean_awb)
+
+            shipments.append({
+                "channel": channel,
+                "seller_name": seller_name,
+                "return_date": return_date,
+                "return_id": return_id,
+                "mp_date": mp_date,
+                "days_left": days_left,
+                "invoice_no": invoice,
+                "order_id": order_id,
+                "item_sku": item_sku,
+                "amt": amt,
+                "tracking_number": clean_awb,
+                "courier": norm_courier,
+                "platform_status": platform_status,
+                "status": "Pending",
+                "last_location": "Awaiting scan",
+                "timestamp": "-",
+                "last_sync": "-",
+                "screenshot": "-"
+            })
 
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error parsing tracking sheet: {str(e)}")
@@ -567,11 +637,11 @@ async def upload_file(file: UploadFile = File(...), module: str = Form("general"
     cursor = conn.cursor()
     cursor.execute("INSERT INTO tasks (task_id, status, progress, current_action, module) VALUES (?, ?, ?, ?, ?)", (task_id, "pending", 0, "Ready to start", module))
     
-    for s in shipments:
-        cursor.execute("""
-        INSERT INTO shipments (task_id, channel, seller_name, return_date, return_id, mp_date, days_left, invoice_no, order_id, item_sku, amt, tracking_number, courier, platform_status, status, last_location, timestamp, last_sync, screenshot, module)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
+    cursor.executemany("""
+    INSERT INTO shipments (task_id, channel, seller_name, return_date, return_id, mp_date, days_left, invoice_no, order_id, item_sku, amt, tracking_number, courier, platform_status, status, last_location, timestamp, last_sync, screenshot, module)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, [
+        (
             task_id,
             s.get("channel", ""),
             s.get("seller_name", ""),
@@ -592,9 +662,14 @@ async def upload_file(file: UploadFile = File(...), module: str = Form("general"
             "-",
             "-",
             module
-        ))
+        )
+        for s in shipments
+    ])
         
-    cursor.execute("INSERT INTO logs (task_id, message, level) VALUES (?, ?, ?)", (task_id, f"Successfully parsed {filename}. Found {len(shipments)} records.", "success"))
+    if is_rtv_report:
+        cursor.execute("INSERT INTO logs (task_id, message, level) VALUES (?, ?, ?)", (task_id, f"Auto-detected Dropship RTV sheet ({filename}). Loaded all {len(shipments)} records from {total_source_rows} rows.", "success"))
+    else:
+        cursor.execute("INSERT INTO logs (task_id, message, level) VALUES (?, ?, ?)", (task_id, f"Successfully parsed {filename}. Found {len(shipments)} records.", "success"))
     cursor.execute("INSERT INTO logs (task_id, message, level) VALUES (?, ?, ?)", (task_id, "Ready to begin courier web scraping simulation.", "info"))
     
     # Get today's API calls count
@@ -624,7 +699,9 @@ async def upload_file(file: UploadFile = File(...), module: str = Form("general"
         "shipments": shipments,
         "stats": stats,
         "module": module,
-        "unassigned_count": unassigned_count
+        "unassigned_count": unassigned_count,
+        "is_rtv_report": is_rtv_report,
+        "total_source_rows": total_source_rows
     }
 
 
@@ -660,7 +737,7 @@ task_module_map: Dict[str, str] = {}
 task_delta_updates: Dict[str, List[dict]] = {}
 
 # Real background task runner calling TrackingService
-async def run_tracking_simulation(task_id: str, capture_screenshot: bool = False, selected_tracking_numbers: Optional[List[str]] = None):
+async def run_tracking_simulation(task_id: str, capture_screenshot: bool = False, selected_tracking_numbers: Optional[List[str]] = None, is_resume: bool = False, req_completed_offset: Optional[int] = None, req_grand_total: Optional[int] = None):
     # Retrieve shipments from database
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
     cursor = conn.cursor()
@@ -728,57 +805,105 @@ async def run_tracking_simulation(task_id: str, capture_screenshot: bool = False
         conn.close()
         return
         
-    # Explicitly set status to running and progress to 0 for this tracking session
+    # Explicitly set status to running for this tracking session
+    if is_resume and req_grand_total is not None and req_completed_offset is not None:
+        completed_offset = max(0, req_completed_offset)
+        grand_total = max(len(shipments_to_track) + completed_offset, req_grand_total)
+    else:
+        completed_offset = max(0, len(shipments) - len(shipments_to_track)) if is_resume else 0
+        grand_total = len(shipments) if is_resume else len(shipments_to_track)
+    initial_pct = min(99, int((completed_offset / grand_total) * 100)) if (is_resume and grand_total > 0) else 0
+    start_action = f"Resuming sync ({completed_offset}/{grand_total})..." if is_resume else f"Tracking {len(shipments_to_track)} shipments..."
+
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
-    conn.execute("UPDATE tasks SET status = ?, progress = 0, current_action = ? WHERE task_id = ?", ("running", f"Tracking {len(shipments_to_track)} shipments...", task_id))
+    conn.execute("UPDATE tasks SET status = ?, progress = ?, current_action = ? WHERE task_id = ?", ("running", initial_pct, start_action, task_id))
     conn.commit()
     conn.close()
     
     # We define progress callback to update SQLite task
-    async def progress_callback(progress, current_action, log_message, log_level, shipment=None):
-        try:
-            conn = sqlite3.connect(DB_PATH, timeout=30.0)
-            cursor = conn.cursor()
-            cursor.execute("UPDATE tasks SET progress = ?, current_action = ? WHERE task_id = ?", (progress, current_action, task_id))
-            
-            # High performance update: update ONLY the shipment that just finished
-            if shipment:
-                cursor.execute("""
-                UPDATE shipments 
-                SET status = ?, last_location = ?, timestamp = ?, last_sync = ?, screenshot = ?, raw_data = ? 
-                WHERE task_id = ? AND tracking_number = ?
-                """, (shipment["status"], shipment["last_location"], shipment["timestamp"], shipment.get("last_sync", "-"), shipment.get("screenshot", "-"), json.dumps(shipment.get("events", [])), task_id, shipment["tracking_number"]))
-                
-                # Buffer delta update for ultra-low bandwidth polling
-                if task_id not in task_delta_updates:
-                    task_delta_updates[task_id] = []
+    async def progress_callback(progress, current_action, log_message, log_level, shipment=None, record_api: bool = False, skip_shipments_update: bool = False, shipments_batch=None):
+        batch_items = shipments_batch if shipments_batch else ([shipment] if shipment else [])
+        if batch_items:
+            if task_id not in task_delta_updates:
+                task_delta_updates[task_id] = []
+            for item in batch_items:
                 task_delta_updates[task_id].append({
-                    "tracking_number": shipment.get("tracking_number"),
-                    "courier": shipment.get("courier"),
-                    "status": shipment.get("status"),
-                    "last_location": shipment.get("last_location"),
-                    "timestamp": shipment.get("timestamp"),
-                    "last_sync": shipment.get("last_sync", "-"),
-                    "screenshot": shipment.get("screenshot", "-")
+                    "tracking_number": item.get("tracking_number"),
+                    "courier": item.get("courier"),
+                    "status": item.get("status"),
+                    "last_location": item.get("last_location"),
+                    "timestamp": item.get("timestamp"),
+                    "last_sync": item.get("last_sync", "-"),
+                    "screenshot": item.get("screenshot", "-")
                 })
-            else:
-                for s in shipments_to_track:
-                    cursor.execute("""
+
+        for db_attempt in range(3):
+            conn = None
+            try:
+                conn = sqlite3.connect(DB_PATH, timeout=30.0)
+                conn.execute("PRAGMA busy_timeout = 30000;")
+                cursor = conn.cursor()
+                cursor.execute("UPDATE tasks SET progress = ?, current_action = ? WHERE task_id = ?", (progress, current_action, task_id))
+                if record_api:
+                    cursor.execute("INSERT INTO api_usage DEFAULT VALUES;")
+
+                if batch_items:
+                    cursor.executemany("""
                     UPDATE shipments 
                     SET status = ?, last_location = ?, timestamp = ?, last_sync = ?, screenshot = ?, raw_data = ? 
                     WHERE task_id = ? AND tracking_number = ?
-                    """, (s["status"], s["last_location"], s["timestamp"], s.get("last_sync", "-"), s.get("screenshot", "-"), json.dumps(s.get("events", [])), task_id, s["tracking_number"]))
-                
-            cursor.execute("INSERT INTO logs (task_id, message, level) VALUES (?, ?, ?)", (task_id, log_message, log_level))
-            conn.commit()
-            conn.close()
-        except Exception as db_err:
-            print("progress_callback DB error:", db_err)
+                    """, [
+                        (s["status"], s["last_location"], s["timestamp"], s.get("last_sync", "-"), s.get("screenshot", "-"), json.dumps(s.get("events", [])), task_id, s["tracking_number"])
+                        for s in batch_items
+                    ])
+                elif not skip_shipments_update:
+                    cursor.executemany("""
+                    UPDATE shipments 
+                    SET status = ?, last_location = ?, timestamp = ?, last_sync = ?, screenshot = ?, raw_data = ? 
+                    WHERE task_id = ? AND tracking_number = ?
+                    """, [
+                        (s["status"], s["last_location"], s["timestamp"], s.get("last_sync", "-"), s.get("screenshot", "-"), json.dumps(s.get("events", [])), task_id, s["tracking_number"])
+                        for s in shipments_to_track
+                    ])
+
+                cursor.execute("INSERT INTO logs (task_id, message, level) VALUES (?, ?, ?)", (task_id, log_message, log_level))
+                conn.commit()
+                conn.close()
+                return
+            except sqlite3.OperationalError as db_lock_err:
+                if conn:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                if "locked" in str(db_lock_err).lower() and db_attempt < 2:
+                    await asyncio.sleep(0.15 * (db_attempt + 1))
+                    continue
+                print("progress_callback DB error:", db_lock_err)
+                return
+            except Exception as db_err:
+                if conn:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                print("progress_callback DB error:", db_err)
+                return
 
     try:
-        await TrackingService.track_shipments(shipments_to_track, task_id, progress_callback, capture_screenshot=capture_screenshot)
+        run_state = await TrackingService.track_shipments(
+            shipments_to_track,
+            task_id,
+            progress_callback,
+            capture_screenshot=capture_screenshot,
+            completed_offset=completed_offset,
+            grand_total=grand_total
+        )
         conn = sqlite3.connect(DB_PATH, timeout=30.0)
-        conn.execute("UPDATE tasks SET status = ?, progress = 100, current_action = ? WHERE task_id = ?", ("completed", "Tracking completed successfully", task_id))
+        if run_state == "paused":
+            conn.execute("UPDATE tasks SET status = ? WHERE task_id = ?", ("paused", task_id))
+        else:
+            conn.execute("UPDATE tasks SET status = ?, progress = 100, current_action = ? WHERE task_id = ?", ("completed", "Tracking completed successfully", task_id))
         conn.commit()
         conn.close()
     except asyncio.CancelledError:
@@ -935,17 +1060,27 @@ async def start_tracking(body: StartTrackRequest, background_tasks: BackgroundTa
         conn.close()
         raise HTTPException(status_code=404, detail="Task ID not found")
 
+    is_resume = bool(body.is_resume)
     num_to_track = len(selected_tracking_numbers) if selected_tracking_numbers else (len(body.shipments) if body.shipments else 0)
-    action_msg = f"Starting sync for {num_to_track} shipments..." if num_to_track > 0 else "Starting sync..."
+    action_msg = f"Resuming sync for {num_to_track} remaining shipments..." if is_resume else (f"Starting sync for {num_to_track} shipments..." if num_to_track > 0 else "Starting sync...")
 
-    cursor.execute("""
-    INSERT INTO tasks (task_id, status, progress, current_action)
-    VALUES (?, 'running', 0, ?)
-    ON CONFLICT(task_id) DO UPDATE SET
-        status = 'running',
-        progress = 0,
-        current_action = ?
-    """, (task_id, action_msg, action_msg))
+    if is_resume:
+        cursor.execute("""
+        INSERT INTO tasks (task_id, status, progress, current_action)
+        VALUES (?, 'running', 0, ?)
+        ON CONFLICT(task_id) DO UPDATE SET
+            status = 'running',
+            current_action = ?
+        """, (task_id, action_msg, action_msg))
+    else:
+        cursor.execute("""
+        INSERT INTO tasks (task_id, status, progress, current_action)
+        VALUES (?, 'running', 0, ?)
+        ON CONFLICT(task_id) DO UPDATE SET
+            status = 'running',
+            progress = 0,
+            current_action = ?
+        """, (task_id, action_msg, action_msg))
     
     cursor.execute("DELETE FROM logs WHERE task_id = ?", (task_id,))
     cursor.execute("INSERT INTO logs (task_id, message, level) VALUES (?, ?, ?)", (task_id, action_msg, "info"))
@@ -964,40 +1099,74 @@ async def start_tracking(body: StartTrackRequest, background_tasks: BackgroundTa
             prev_t.cancel()
 
     # Launch as managed asyncio Task
-    bg_task = asyncio.create_task(run_tracking_simulation(task_id, capture_screenshot, selected_tracking_numbers))
+    bg_task = asyncio.create_task(
+        run_tracking_simulation(
+            task_id,
+            capture_screenshot,
+            selected_tracking_numbers,
+            is_resume=is_resume,
+            req_completed_offset=body.completed_offset,
+            req_grand_total=body.grand_total
+        )
+    )
     active_running_tasks[task_id] = bg_task
 
     return {"status": "started"}
 
 
+@app.post('/api/track/stop')
+async def stop_tracking(body: StopTrackingRequest):
+    """Gracefully pause background tracking after in-flight shipments finish."""
+    TrackingService.request_stop(body.task_id)
+    try:
+        conn = sqlite3.connect(DB_PATH, timeout=30.0)
+        conn.execute("UPDATE tasks SET current_action = ? WHERE task_id = ? AND status = 'running'", ("Stopping after current sync...", body.task_id))
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+    return {"status": "stopping", "task_id": body.task_id}
+
+
 @app.post('/api/track/sync_single')
 async def sync_single_shipment(body: SyncSingleRequest):
+    from services.tracking_service import is_return_id_only
     task_id = body.task_id
     awb = body.tracking_number
     courier = body.courier
     capture_screenshot = body.capture_screenshot or False
-    
-    scraper = ScraperFactory.get_scraper(courier, awb=awb)
-    if not scraper:
-        raise HTTPException(status_code=400, detail=f"Courier '{courier}' not supported")
-        
-    req_payload = {
-        "tracking_number": awb,
-        "courier": courier,
-        "task_id": task_id,
-        "capture_screenshot": capture_screenshot
-    }
-    print(f"\n========================================================")
-    print(f"[SINGLE SYNC REQUEST] >>> Courier: {courier} | AWB: {awb}")
-    print(f"[SINGLE SYNC REQUEST] JSON: {json.dumps(req_payload)}")
-    print(f"--------------------------------------------------------")
+
+    if is_return_id_only(awb, body.return_id or ""):
+        result = {
+            "status": "Return ID Only (No AWB)",
+            "last_location": "No courier AWB generated",
+            "timestamp": "-",
+            "screenshot": "-",
+            "events": []
+        }
+    else:
+        scraper = ScraperFactory.get_scraper(courier, awb=awb)
+        if not scraper:
+            raise HTTPException(status_code=400, detail=f"Courier '{courier}' not supported")
+
+        req_payload = {
+            "tracking_number": awb,
+            "courier": courier,
+            "task_id": task_id,
+            "capture_screenshot": capture_screenshot
+        }
+        print(f"\n========================================================")
+        print(f"[SINGLE SYNC REQUEST] >>> Courier: {courier} | AWB: {awb}")
+        print(f"[SINGLE SYNC REQUEST] JSON: {json.dumps(req_payload)}")
+        print(f"--------------------------------------------------------")
 
     try:
-        result = await scraper.track(awb, capture_screenshot=capture_screenshot)
-        print(f"[SINGLE SYNC RESPONSE] <<< Courier: {courier} | AWB: {awb}")
-        print(f"[SINGLE SYNC RESPONSE] JSON Result:")
-        print(json.dumps(result, indent=2, ensure_ascii=False))
-        print(f"========================================================\n")
+        if not is_return_id_only(awb, body.return_id or ""):
+            result = await scraper.track(awb, capture_screenshot=capture_screenshot)
+            print(f"[SINGLE SYNC RESPONSE] <<< Courier: {courier} | AWB: {awb}")
+            print(f"[SINGLE SYNC RESPONSE] JSON Result:")
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            print(f"========================================================\n")
         
         from datetime import datetime
         last_sync_str = datetime.now().strftime("%d-%m-%Y %I:%M:%S %p")
@@ -1128,7 +1297,7 @@ async def get_progress(task_id: str, delta: bool = False):
 
     # ULTRA-LOW BANDWIDTH DELTA POLLING
     # When delta=True and task is still running, avoid serializing thousands of rows on every 2-3 seconds!
-    if delta and status not in ("completed", "failed"):
+    if delta and status not in ("completed", "failed", "paused"):
         cursor.execute("SELECT COUNT(*) FROM shipments WHERE task_id = ?", (task_id,))
         total_count = cursor.fetchone()[0]
         cursor.execute("SELECT COUNT(*) FROM shipments WHERE task_id = ? AND LOWER(status) = 'delivered'", (task_id,))
@@ -1517,7 +1686,7 @@ async def restore_task(body: RestoreTaskRequest):
 
     # Calculate actual status and progress based on shipments
     total = len(body.shipments)
-    pending_count = sum(1 for s in body.shipments if s.get("status", "").lower() in ["pending", ""] or s.get("last_location", "") in ["Awaiting scan", "Pending scan"] or not s.get("last_sync") or s.get("last_sync") == "-")
+    pending_count = sum(1 for s in body.shipments if s.get("status", "").lower() in ["pending", "", "retry needed (rate limit)", "scrape error", "scrape failed"] or s.get("last_location", "") in ["Awaiting scan", "Pending scan"] or not s.get("last_sync") or s.get("last_sync") == "-")
     completed_count = total - pending_count
     actual_progress = int((completed_count / total) * 100) if total > 0 else 0
     task_status = "completed" if (pending_count == 0 and total > 0) else "idle"

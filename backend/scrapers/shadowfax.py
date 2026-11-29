@@ -2,10 +2,26 @@ from .base import BaseScraper
 import asyncio
 import os
 import requests
+from requests.adapters import HTTPAdapter
+import threading
 import base64
 import json
 import time
 from datetime import datetime
+
+_shadowfax_lock = threading.Lock()
+_shadowfax_session = None
+
+def _get_shadowfax_session() -> requests.Session:
+    global _shadowfax_session
+    with _shadowfax_lock:
+        if _shadowfax_session is None:
+            s = requests.Session()
+            adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+            s.mount("https://", adapter)
+            s.mount("http://", adapter)
+            _shadowfax_session = s
+        return _shadowfax_session
 
 def fetch_shadowfax_api(awb: str) -> dict:
     clean_awb = str(awb).strip()
@@ -17,9 +33,13 @@ def fetch_shadowfax_api(awb: str) -> dict:
         'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
         'accept': 'application/json, text/plain, */*'
     }
+    session = _get_shadowfax_session()
+    last_status = None
+    last_err = None
     for attempt in range(3):
         try:
-            r = requests.get(url, headers=headers, timeout=8)
+            r = session.get(url, headers=headers, timeout=8)
+            last_status = r.status_code
             if r.status_code == 200:
                 d = r.json()
                 order_details = d.get("order_details", {})
@@ -104,16 +124,91 @@ def fetch_shadowfax_api(awb: str) -> dict:
                     "events": formatted_events
                 }
             elif r.status_code == 404:
-                return {"success": False, "events": []}
+                return {"success": False, "retryable": False, "events": []}
             elif r.status_code == 429 and attempt < 2:
-                time.sleep(1.0)
+                time.sleep(1.5 * (attempt + 1))
                 continue
-        except Exception:
+            elif r.status_code in (403, 500, 502, 503, 504) and attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
+                continue
+            else:
+                return {"success": False, "retryable": True, "error": f"Shadowfax HTTP {r.status_code}", "events": []}
+        except Exception as e:
+            last_err = e
             if attempt < 2:
-                time.sleep(0.5)
+                time.sleep(0.5 * (attempt + 1))
                 continue
-            
-    return {"success": False, "events": []}
+
+    detail = f"Shadowfax HTTP {last_status}" if last_status else f"Shadowfax network error: {str(last_err)[:80]}"
+    return {"success": False, "retryable": True, "error": detail, "events": []}
+
+def fetch_shadowfax_trackcourier_http(awb: str) -> dict:
+    """Fast HTTP fallback via TrackCourier when Shadowfax primary API is rate-limited (429)."""
+    clean_awb = str(awb).strip()
+    url = f"https://trackcourier.io/track-and-trace/shadowfax/{clean_awb}"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    }
+    try:
+        from bs4 import BeautifulSoup
+    except ImportError:
+        return {"success": False}
+
+    try:
+        r = _get_shadowfax_session().get(url, headers=headers, timeout=8)
+        if r.status_code != 200:
+            return {"success": False}
+        soup = BeautifulSoup(r.text, "html.parser")
+        checkpoints = []
+        for item in soup.select("li.checkpoint"):
+            t_el = item.select_one(".checkpoint__time")
+            act_el = item.select_one(".checkpoint__content strong span:not(.checkpoint__courier-name)")
+            loc_el = item.select_one(".checkpoint__content .hint")
+
+            t_str = t_el.get_text(strip=True) if t_el else ""
+            act_str = act_el.get_text(strip=True) if act_el else ""
+            loc_str = loc_el.get_text(strip=True) if loc_el else ""
+
+            if "||" in t_str or "||" in act_str:
+                continue
+            if "no information is available" in act_str.lower() or "no records" in act_str.lower():
+                return {"success": False}
+            if act_str or loc_str:
+                checkpoints.append({
+                    "time": t_str.replace("\n", " ").strip() or "-",
+                    "status": act_str,
+                    "location": loc_str
+                })
+        if not checkpoints:
+            return {"success": False}
+
+        latest = checkpoints[0]
+        raw_act = latest.get("status", "")
+        raw_loc = latest.get("location", "")
+        st_lower = raw_act.lower()
+        if "deliver" in st_lower and "not" not in st_lower and "fail" not in st_lower:
+            status = "Delivered"
+        elif "rto" in st_lower or "return" in st_lower:
+            status = "Returned"
+        elif "fail" in st_lower:
+            status = "Delivery Failed"
+        elif "cancel" in st_lower:
+            status = "Pickup Cancelled"
+        elif "received" in st_lower:
+            status = "Shipment Received"
+        else:
+            status = raw_act or "In Transit"
+
+        return {
+            "success": True,
+            "status": status,
+            "last_location": f"{raw_loc} ({raw_act})" if (raw_loc and raw_act) else (raw_loc or raw_act or "In Transit"),
+            "timestamp": latest.get("time") or "-",
+            "events": checkpoints
+        }
+    except Exception:
+        return {"success": False}
 
 class ShadowfaxScraper(BaseScraper):
     async def _capture_screenshot(self, clean_awb: str) -> str:
@@ -238,7 +333,8 @@ class ShadowfaxScraper(BaseScraper):
 
     async def track(self, awb: str, capture_screenshot: bool = False) -> dict:
         clean_awb = str(awb).strip()
-        
+        api_res = {}
+
         # 1. Fast direct official Shadowfax API call (takes ~0.2s)
         try:
             api_res = await asyncio.to_thread(fetch_shadowfax_api, clean_awb)
@@ -253,30 +349,55 @@ class ShadowfaxScraper(BaseScraper):
                     "screenshot": screenshot_path,
                     "events": api_res.get("events", [])
                 }
-        except Exception:
-            pass
+        except Exception as e:
+            api_res = {"success": False, "retryable": True, "error": f"Shadowfax error: {str(e)[:80]}"}
+
+        is_retryable = bool(api_res.get("retryable"))
+        if is_retryable:
+            try:
+                tc_res = await asyncio.to_thread(fetch_shadowfax_trackcourier_http, clean_awb)
+                if tc_res.get("success"):
+                    screenshot_path = "-"
+                    if capture_screenshot:
+                        screenshot_path = await self._capture_screenshot(clean_awb)
+                    return {
+                        "status": tc_res["status"],
+                        "last_location": tc_res["last_location"],
+                        "timestamp": tc_res["timestamp"],
+                        "screenshot": screenshot_path,
+                        "events": tc_res.get("events", [])
+                    }
+            except Exception:
+                pass
+
+        status_label = "Retry Needed (Rate Limit)" if is_retryable else "Awaiting scan"
+        loc_label = api_res.get("error", "No scan records yet") if is_retryable else "No scan records yet"
 
         # If screenshot is not requested, return immediately in ultra-fast mode (<0.2s)
         if not capture_screenshot:
-            return {
-                "status": "Awaiting scan",
-                "last_location": "No scan records yet",
+            res_out = {
+                "status": status_label,
+                "last_location": loc_label,
                 "timestamp": "-",
                 "screenshot": "-",
                 "events": []
             }
+            if is_retryable:
+                res_out["retryable"] = True
+            return res_out
 
         # 2. Secondary fallback: Capture screenshot proof
-        screenshot_path = "-"
-        if capture_screenshot:
-            screenshot_path = await self._capture_screenshot(clean_awb)
+        screenshot_path = await self._capture_screenshot(clean_awb)
 
-        return {
-            "status": "Awaiting scan",
-            "last_location": "No scan records yet",
+        res_out = {
+            "status": status_label,
+            "last_location": loc_label,
             "timestamp": "-",
             "screenshot": screenshot_path,
             "events": []
         }
+        if is_retryable:
+            res_out["retryable"] = True
+        return res_out
 
 

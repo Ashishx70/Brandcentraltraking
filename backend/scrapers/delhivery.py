@@ -1,10 +1,29 @@
 import asyncio
 import os
-import urllib.request
 import json
-import ssl
+import time
+import threading
+import requests
+from requests.adapters import HTTPAdapter
+import urllib3
 from datetime import datetime
 from .base import BaseScraper
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+_delhivery_lock = threading.Lock()
+_delhivery_session = None
+
+def _get_delhivery_session() -> requests.Session:
+    global _delhivery_session
+    with _delhivery_lock:
+        if _delhivery_session is None:
+            s = requests.Session()
+            adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+            s.mount("https://", adapter)
+            s.mount("http://", adapter)
+            _delhivery_session = s
+        return _delhivery_session
 
 def fetch_delhivery(awb: str) -> dict:
     url = f"https://dlv-api.delhivery.com/v3/unified-tracking-new?wbn={awb}"
@@ -14,11 +33,23 @@ def fetch_delhivery(awb: str) -> dict:
         "Origin": "https://www.delhivery.com",
         "Referer": f"https://www.delhivery.com/track/package/{awb}"
     }
-    req = urllib.request.Request(url, headers=headers)
-    context = ssl._create_unverified_context()
-    # 10 second timeout for safety
-    with urllib.request.urlopen(req, context=context, timeout=10) as response:
-        return json.loads(response.read().decode())
+    session = _get_delhivery_session()
+    last_err = None
+    for attempt in range(3):
+        try:
+            r = session.get(url, headers=headers, timeout=10, verify=False)
+            if r.status_code == 200:
+                return r.json()
+            if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            raise RuntimeError(f"Delhivery HTTP {r.status_code}")
+        except Exception as e:
+            last_err = e
+            if attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            raise last_err
 
 class DelhiveryScraper(BaseScraper):
     async def _capture_screenshot(self, clean_awb: str) -> str:
@@ -313,6 +344,7 @@ class DelhiveryScraper(BaseScraper):
                 "last_location": f"Error: {str(e)}",
                 "timestamp": "-",
                 "screenshot": "-",
-                "events": []
+                "events": [],
+                "retryable": True
             }
 

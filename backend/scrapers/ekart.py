@@ -3,68 +3,75 @@ import asyncio
 import os
 import re
 import json
+import time
+import threading
 import requests
+from requests.adapters import HTTPAdapter
 from datetime import datetime
 
-def fetch_ekart(awb: str) -> dict:
-    session = requests.Session()
-    page_url = f"https://www.ekartlogistics.com/ekartlogistics-web/shipmenttrack/{awb}"
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
-    }
-    
-    r_page = session.get(page_url, headers=headers, timeout=10)
-    csrf_match = re.search(r'name="csrf-token"\s+content="([^"]+)"', r_page.text)
-    csrf_token = csrf_match.group(1) if csrf_match else ""
-    
-    api_url = "https://www.ekartlogistics.com/ekartlogistics-web-routes-api/ekartlogistics-web-proxy/trackings/v2"
-    api_headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
-        "Referer": page_url,
-        "content-type": "application/json",
-        "csrf-token": csrf_token,
-        "x-user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 EKCL/website/1"
-    }
-    payload = {"tracking_ids": awb}
-    
-    r_api = session.post(api_url, json=payload, headers=api_headers, timeout=10)
-    if r_api.status_code != 200:
-        return {
-            "status": "",
-            "last_location": "",
-            "timestamp": "-",
-            "events": []
-        }
-    
-    data = r_api.json()
-    shipment_info = data.get(awb)
-    
+_ekart_lock = threading.Lock()
+_ekart_session = None
+_ekart_csrf = ""
+_ekart_csrf_ts = 0.0
+_EKART_CSRF_TTL = 900.0  # Refresh CSRF every 15 minutes or on 401/403/419
+
+_EKART_BASE_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+}
+
+def _get_ekart_session() -> requests.Session:
+    global _ekart_session
+    if _ekart_session is None:
+        s = requests.Session()
+        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+        s.mount("https://", adapter)
+        s.mount("http://", adapter)
+        _ekart_session = s
+    return _ekart_session
+
+def _ensure_ekart_csrf(awb: str, force_refresh: bool = False) -> tuple[requests.Session, str]:
+    global _ekart_csrf, _ekart_csrf_ts
+    with _ekart_lock:
+        session = _get_ekart_session()
+        now = time.time()
+        if not force_refresh and _ekart_csrf and (now - _ekart_csrf_ts) < _EKART_CSRF_TTL:
+            return session, _ekart_csrf
+
+        page_url = f"https://www.ekartlogistics.com/ekartlogistics-web/shipmenttrack/{awb}"
+        r_page = session.get(page_url, headers=_EKART_BASE_HEADERS, timeout=10)
+        csrf_match = re.search(r'name="csrf-token"\s+content="([^"]+)"', r_page.text)
+        _ekart_csrf = csrf_match.group(1) if csrf_match else ""
+        _ekart_csrf_ts = time.time()
+        return session, _ekart_csrf
+
+def _parse_ekart_shipment_info(shipment_info) -> dict:
     if not shipment_info or not isinstance(shipment_info, dict):
         return {
             "status": "Awaiting scan",
             "last_location": "No scan records yet",
             "timestamp": "-",
+            "screenshot": "-",
             "events": []
         }
-    
+
     tracking_details = shipment_info.get("shipmentTrackingDetails", [])
     if not tracking_details:
         return {
             "status": "Awaiting scan",
             "last_location": "No scan records yet",
             "timestamp": "-",
+            "screenshot": "-",
             "events": []
         }
-    
-    # Sort details by date timestamp ascending
+
     sorted_details = sorted(tracking_details, key=lambda x: x.get("date", 0))
     latest_event = sorted_details[-1]
-    
+
     status_detail = (latest_event.get("statusDetails") or "").strip()
     city = (latest_event.get("city") or "").strip()
     event_timestamp_ms = latest_event.get("date")
-    
+
     timestamp = "-"
     if event_timestamp_ms:
         try:
@@ -72,27 +79,21 @@ def fetch_ekart(awb: str) -> dict:
             timestamp = dt.strftime("%d-%b-%Y %I:%M %p")
         except Exception:
             pass
-            
+
     if city and status_detail:
         last_location = f"{city} ({status_detail})"
     elif city:
         last_location = city
     else:
         last_location = status_detail or "Awaiting scan"
-    
-    # Status normalization
+
     status = status_detail or "In Transit"
     status_lower = status.lower()
     if "delivered" in status_lower and "unsuccessful" not in status_lower and "undelivered" not in status_lower:
         status = "Delivered"
     elif "out for delivery" in status_lower:
         status = "Out for Delivery"
-    elif "rto" in status_lower or "reject" in status_lower or "returned" in status_lower:
-        status = status_detail
-    elif "dispatched" in status_lower or "received at" in status_lower or "in transit" in status_lower:
-        status = status_detail
-    
-    # Extract all event milestones
+
     events = []
     for d in reversed(sorted_details):
         ev_ts = d.get("date")
@@ -116,6 +117,81 @@ def fetch_ekart(awb: str) -> dict:
         "screenshot": "-",
         "events": events
     }
+
+def _post_ekart_trackings(awb_hint: str, tracking_ids_payload) -> tuple[dict | None, str | None]:
+    page_url = f"https://www.ekartlogistics.com/ekartlogistics-web/shipmenttrack/{awb_hint}"
+    api_url = "https://www.ekartlogistics.com/ekartlogistics-web-routes-api/ekartlogistics-web-proxy/trackings/v2"
+    payload = {"tracking_ids": tracking_ids_payload}
+    last_status_code = None
+    last_err = None
+
+    for attempt in range(3):
+        try:
+            session, csrf_token = _ensure_ekart_csrf(
+                awb_hint,
+                force_refresh=(attempt > 0 and last_status_code in (401, 403, 419))
+            )
+            api_headers = {
+                "User-Agent": _EKART_BASE_HEADERS["User-Agent"],
+                "Referer": page_url,
+                "content-type": "application/json",
+                "csrf-token": csrf_token,
+                "x-user-agent": f"{_EKART_BASE_HEADERS['User-Agent']} EKCL/website/1"
+            }
+            r_api = session.post(api_url, json=payload, headers=api_headers, timeout=15)
+            last_status_code = r_api.status_code
+
+            if r_api.status_code == 200:
+                data = r_api.json()
+                return (data if isinstance(data, dict) else {}), None
+            elif r_api.status_code in (401, 403, 419, 429, 500, 502, 503, 504) and attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            else:
+                return None, f"Ekart HTTP {r_api.status_code}"
+        except Exception as e:
+            last_err = e
+            if attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            return None, f"Ekart network error: {str(e)[:80]}"
+
+    detail = f"Ekart HTTP {last_status_code}" if last_status_code else f"Ekart error: {str(last_err)[:80]}"
+    return None, detail
+
+def fetch_ekart_batch(awbs: list[str]) -> dict[str, dict]:
+    """Fetch up to ~30 Ekart AWBs in a single POST /trackings/v2 request."""
+    clean_list = [str(a).strip() for a in awbs if str(a).strip()]
+    if not clean_list:
+        return {}
+    data, err_detail = _post_ekart_trackings(clean_list[0], clean_list)
+    if data is None:
+        return {
+            a: {
+                "status": "Retry Needed (Rate Limit)",
+                "last_location": err_detail or "Ekart rate limit",
+                "timestamp": "-",
+                "screenshot": "-",
+                "events": [],
+                "retryable": True
+            }
+            for a in clean_list
+        }
+    return {a: _parse_ekart_shipment_info(data.get(a)) for a in clean_list}
+
+def fetch_ekart(awb: str) -> dict:
+    clean_awb = str(awb).strip()
+    data, err_detail = _post_ekart_trackings(clean_awb, clean_awb)
+    if data is None:
+        return {
+            "status": "Retry Needed (Rate Limit)",
+            "last_location": err_detail or "Ekart rate limit",
+            "timestamp": "-",
+            "screenshot": "-",
+            "events": [],
+            "retryable": True
+        }
+    return _parse_ekart_shipment_info(data.get(clean_awb))
 
 class EkartScraper(BaseScraper):
     async def _capture_screenshot(self, clean_awb: str) -> str:
@@ -252,7 +328,8 @@ class EkartScraper(BaseScraper):
                 "last_location": f"Error: {str(e)}",
                 "timestamp": "-",
                 "screenshot": "-",
-                "events": []
+                "events": [],
+                "retryable": True
             }
 
 

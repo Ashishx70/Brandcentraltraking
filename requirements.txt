@@ -3,6 +3,7 @@ uvicorn
 playwright
 pandas
 openpyxl
+xlrd
 python-multipart
 requests
 beautifulsoup4

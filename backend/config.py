@@ -25,6 +25,6 @@ USERS = {
 }
 
 # Concurrency & Worker Limits (Optimized for fast tracking and low memory)
-MAX_GLOBAL_DATA_WORKERS = 6       # Fast Track API mode (runs 6 parallel tracking workers)
+MAX_GLOBAL_DATA_WORKERS = 8       # Fast Track API mode (distributed across per-courier limits)
 MAX_GLOBAL_SCREENSHOT_WORKERS = 1 # Playwright Image Mode (strict 1 to protect 512MB RAM)
 CHUNK_SIZE = 50                   # Batch chunking to prevent memory ballooning

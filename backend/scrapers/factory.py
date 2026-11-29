@@ -27,8 +27,8 @@ class ScraperFactory:
             awb_len = len(awb_clean)
             p2 = awb_clean[:2]
 
-            # 1. BlueDart: Length 11, prefix in ('76', '65', '78', '82')
-            if awb_len == 11 and p2 in ['76', '65', '78', '82']:
+            # 1. BlueDart: Length 11, prefix in ('75', '76', '65', '78', '82')
+            if awb_len == 11 and p2 in ['75', '76', '65', '78', '82']:
                 return BlueDartScraper()
 
             # 2. Delhivery: 15 (21, 19), 13 (59, 48), 14 (59)

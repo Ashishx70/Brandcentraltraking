@@ -18,6 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const progressPercent = document.getElementById('progress-percent');
     const exportBtn = document.getElementById('export-btn');
     const clearAllBtn = document.getElementById('clear-all-btn');
+    const stopResumeBtn = document.getElementById('stop-resume-btn');
     const searchInput = document.getElementById('search-input');
     const filterCourier = document.getElementById('filter-courier');
     const filterStatus = document.getElementById('filter-status');
@@ -71,6 +72,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const modalSyncTime = document.getElementById('modal-sync-time');
     const modalSyncHits = document.getElementById('modal-sync-hits');
     let syncStartTime = null;
+    let syncInitialCompleted = 0;
     let pollTimer = null;
     let isPollingActive = false;
 
@@ -198,6 +200,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // Application State
     let state = {
         isTracking: false,
+        isPaused: false,
+        isStopping: false,
         progress: 0,
         taskId: null,
         adminActiveModule: 'sale',
@@ -212,6 +216,12 @@ document.addEventListener('DOMContentLoaded', () => {
         selectedAwbs: new Set(), // Set of selected tracking numbers
         activeSelectedAwbs: null, // Set of AWBs currently being tracked (null if tracking all)
         activeSyncMode: 'all', // 'all', 'selected', or 'awaiting'
+        pausedTargetAwbs: null, // Original target AWBs to resume when paused
+        pausedTargetTotal: 0,
+        pausedSyncMode: 'all',
+        runTotal: 0,
+        runTargetAwbs: null,
+        runDoneSet: new Set(),
         lastSyncedCount: 0 // Number of shipments targeted in last sync action
     };
 
@@ -258,15 +268,38 @@ document.addEventListener('DOMContentLoaded', () => {
         const status = (s.status || '').toLowerCase().trim();
         const loc = (s.last_location || '').toLowerCase().trim();
         const lastSync = (s.last_sync || '').trim();
-        
+
+        if (status.includes('no awb') || status.includes('not implemented')) return false;
         if (!lastSync || lastSync === '-' || lastSync === '') return true;
-        if (status === 'pending' || status === '') return true;
+        if (status === 'pending' || status === '' || status.includes('retry needed') || status === 'scrape error' || status === 'scrape failed') return true;
         if (loc === 'awaiting scan' || loc === 'pending scan') return true;
         return false;
     }
 
     function getUnsyncedOrAwaitingShipments() {
         return (state.shipments || []).filter(s => isShipmentAwaitingScan(s));
+    }
+
+    function updateStopResumeButtonUI() {
+        if (!stopResumeBtn) return;
+        if (state.isStopping) {
+            stopResumeBtn.disabled = true;
+            stopResumeBtn.className = 'btn btn-stop';
+            stopResumeBtn.innerHTML = '<i data-lucide="square"></i> Stopping...';
+        } else if (state.isTracking) {
+            stopResumeBtn.disabled = false;
+            stopResumeBtn.className = 'btn btn-stop';
+            stopResumeBtn.innerHTML = '<i data-lucide="square"></i> Stop';
+        } else if (state.isPaused && state.shipments && state.shipments.length > 0) {
+            stopResumeBtn.disabled = false;
+            stopResumeBtn.className = 'btn btn-resume';
+            stopResumeBtn.innerHTML = '<i data-lucide="play"></i> Start';
+        } else {
+            stopResumeBtn.disabled = true;
+            stopResumeBtn.className = 'btn btn-stop';
+            stopResumeBtn.innerHTML = '<i data-lucide="square"></i> Stop';
+        }
+        lucide.createIcons({ root: stopResumeBtn });
     }
 
     function updateSelectionUI() {
@@ -287,6 +320,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (startTrackingBtn) {
             startTrackingBtn.disabled = (!state.shipments || state.shipments.length === 0 || state.isTracking);
         }
+        updateStopResumeButtonUI();
 
         // Update header select-all checkbox
         if (selectAllCheckbox) {
@@ -340,6 +374,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 shipments: state.shipments,
                 stats: state.stats,
                 isTracking: state.isTracking,
+                isPaused: state.isPaused,
+                isStopping: false,
+                activeSyncMode: state.activeSyncMode,
+                activeSelectedAwbs: state.activeSelectedAwbs ? Array.from(state.activeSelectedAwbs) : null,
+                runTotal: state.runTotal,
+                runTargetAwbs: state.runTargetAwbs ? Array.from(state.runTargetAwbs) : null,
+                pausedTargetAwbs: state.pausedTargetAwbs,
+                pausedTargetTotal: state.pausedTargetTotal,
+                pausedSyncMode: state.pausedSyncMode,
                 progress: state.progress || 0,
                 progressText: progressText.textContent || '',
                 captureScreenshot: state.captureScreenshot,
@@ -385,11 +428,22 @@ document.addEventListener('DOMContentLoaded', () => {
                     state.currentPage = saved.currentPage || 1;
                     state.activeColumnFilters = saved.activeColumnFilters || {};
                     state.isTracking = !!saved.isTracking;
+                    state.isPaused = !!saved.isPaused && !state.isTracking;
+                    state.isStopping = false;
+                    state.pausedTargetAwbs = saved.pausedTargetAwbs || null;
+                    state.pausedTargetTotal = saved.pausedTargetTotal || 0;
+                    state.pausedSyncMode = saved.pausedSyncMode || 'all';
                     state.progress = saved.progress || 0;
                     state.captureScreenshot = false;
                     state.quickCaptureScreenshot = false;
-                    state.activeSelectedAwbs = null;
-                    state.activeSyncMode = 'all';
+                    state.activeSyncMode = saved.activeSyncMode || 'all';
+                    state.activeSelectedAwbs = (saved.activeSelectedAwbs && saved.activeSelectedAwbs.length > 0)
+                        ? new Set(saved.activeSelectedAwbs)
+                        : null;
+                    state.runTotal = saved.runTotal || 0;
+                    state.runTargetAwbs = (saved.runTargetAwbs && saved.runTargetAwbs.length > 0)
+                        ? new Set(saved.runTargetAwbs)
+                        : null;
                     updateModeToggleUI();
 
                     if (saved.fileSelected && saved.fileName) {
@@ -409,12 +463,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
                     const awaitingList = getUnsyncedOrAwaitingShipments();
                     if (state.isTracking) {
+                        syncStartTime = Date.now();
+                        syncInitialCompleted = state.shipments.filter(s => s.last_sync && s.last_sync !== '-' && s.last_sync !== '').length;
                         progressPanel.style.visibility = 'visible';
                         progressBarFill.style.width = `${state.progress}%`;
                         progressPercent.textContent = `${state.progress}%`;
                         progressText.textContent = saved.progressText || 'Reconnecting tracking session...';
                         startTrackingBtn.disabled = true;
                         pollProgress();
+                    } else if (state.isPaused) {
+                        progressPanel.style.visibility = 'visible';
+                        progressBarFill.style.width = `${state.progress}%`;
+                        progressPercent.textContent = `${state.progress}%`;
+                        progressText.textContent = saved.progressText || 'Sync paused. Click Start to resume.';
                     } else if (awaitingList.length === 0 && state.shipments.length > 0) {
                         progressPanel.style.visibility = 'visible';
                         progressBarFill.style.width = `100%`;
@@ -499,12 +560,21 @@ document.addEventListener('DOMContentLoaded', () => {
         state.shipments = [];
         state.filteredShipments = [];
         if (state.selectedAwbs) state.selectedAwbs.clear();
-        updateSelectionUI();
         state.stats = { total: 0, delivered: 0, transit: 0, failed: 0, api_calls: state.stats.api_calls || 0 };
         state.currentPage = 1;
         state.activeColumnFilters = {};
         state.isTracking = false;
+        state.isPaused = false;
+        state.isStopping = false;
+        state.pausedTargetAwbs = null;
+        state.pausedTargetTotal = 0;
+        state.pausedSyncMode = 'all';
+        state.runTotal = 0;
+        state.runTargetAwbs = null;
+        state.runDoneSet = new Set();
+        syncInitialCompleted = 0;
         state.progress = 0;
+        updateSelectionUI();
         if (pollTimer) {
             clearTimeout(pollTimer);
             pollTimer = null;
@@ -575,6 +645,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const unassignedList = (state.shipments || []).filter(s => s.courier === 'Unassigned' || !s.courier);
             if (unassignedList.length > 0) {
                 showUnassignedCourierModal(unassignedList.length);
+            } else if (uploadData.is_rtv_report) {
+                showAlert(
+                    `Dropship RTV sheet auto-detected! Loaded all ${state.shipments.length} shipments from ${uploadData.total_source_rows || state.shipments.length} rows.`,
+                    'success',
+                    'RTV Sheet Loaded'
+                );
             }
             
         } catch (error) {
@@ -592,18 +668,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
         try {
             syncStartTime = Date.now();
+            syncInitialCompleted = 0;
             startTrackingBtn.disabled = true;
             if (syncPendingBtn) syncPendingBtn.disabled = true;
             if (syncSelectedBtn) syncSelectedBtn.disabled = true;
             progressPanel.style.visibility = 'visible';
             state.isTracking = true;
+            state.isPaused = false;
+            state.isStopping = false;
             state.activeSelectedAwbs = null;
             state.activeSyncMode = 'all';
+            state.pausedTargetAwbs = null;
+            state.pausedTargetTotal = (state.shipments || []).length;
+            state.pausedSyncMode = 'all';
+            state.runTotal = (state.shipments || []).length;
+            state.runTargetAwbs = null;
+            state.runDoneSet = new Set();
             state.lastSyncedCount = (state.shipments || []).length;
             state.progress = 0;
             progressBarFill.style.width = '0%';
             progressPercent.textContent = '0%';
             progressText.textContent = state.captureScreenshot ? 'Starting screenshot tracking...' : 'Starting fast tracking...';
+            updateStopResumeButtonUI();
+            updateETA(state.shipments);
             saveSessionState();
             renderCurrentPage();
 
@@ -652,19 +739,30 @@ document.addEventListener('DOMContentLoaded', () => {
 
             try {
                 syncStartTime = Date.now();
+                syncInitialCompleted = 0;
                 state.isTracking = true;
+                state.isPaused = false;
+                state.isStopping = false;
                 state.activeSelectedAwbs = new Set(targetAwbs);
                 state.activeSyncMode = 'awaiting';
-                state.lastSyncedCount = targetAwbs.length;
+                state.pausedTargetAwbs = targetAwbs;
+                state.pausedTargetTotal = awaitingList.length;
+                state.pausedSyncMode = 'awaiting';
+                state.runTotal = awaitingList.length;
+                state.runTargetAwbs = new Set(targetAwbs);
+                state.runDoneSet = new Set();
+                state.lastSyncedCount = awaitingList.length;
 
                 syncPendingBtn.disabled = true;
                 if (syncSelectedBtn) syncSelectedBtn.disabled = true;
                 startTrackingBtn.disabled = true;
+                updateStopResumeButtonUI();
+                updateETA(state.shipments);
                 progressPanel.style.visibility = 'visible';
                 state.progress = 0;
                 progressBarFill.style.width = '0%';
                 progressPercent.textContent = '0%';
-                progressText.textContent = `Starting sync for ${targetAwbs.length} awaiting scan shipments...`;
+                progressText.textContent = `Starting sync for ${awaitingList.length} awaiting scan shipments...`;
                 saveSessionState();
                 renderCurrentPage();
 
@@ -723,14 +821,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
             try {
                 syncStartTime = Date.now();
+                syncInitialCompleted = 0;
                 state.isTracking = true;
+                state.isPaused = false;
+                state.isStopping = false;
                 state.activeSelectedAwbs = new Set(selectedList);
                 state.activeSyncMode = 'selected';
+                state.pausedTargetAwbs = selectedList;
+                state.pausedTargetTotal = selectedList.length;
+                state.pausedSyncMode = 'selected';
+                state.runTotal = selectedList.length;
+                state.runTargetAwbs = new Set(selectedList);
+                state.runDoneSet = new Set();
                 state.lastSyncedCount = selectedList.length;
 
                 syncSelectedBtn.disabled = true;
                 if (syncPendingBtn) syncPendingBtn.disabled = true;
                 startTrackingBtn.disabled = true;
+                updateStopResumeButtonUI();
+                updateETA(state.shipments);
                 progressPanel.style.visibility = 'visible';
                 state.progress = 0;
                 progressBarFill.style.width = '0%';
@@ -766,6 +875,127 @@ document.addEventListener('DOMContentLoaded', () => {
                 state.activeSyncMode = 'all';
                 updateSelectionUI();
                 saveSessionState();
+            }
+        });
+    }
+
+    // "Stop / Start" button pauses cleanly after active syncs and resumes from exact remaining rows
+    if (stopResumeBtn) {
+        stopResumeBtn.addEventListener('click', async () => {
+            if (!state.taskId && (!state.shipments || state.shipments.length === 0)) return;
+
+            if (state.isTracking && !state.isStopping) {
+                try {
+                    state.isStopping = true;
+                    progressText.textContent = 'Stopping after current sync...';
+                    updateStopResumeButtonUI();
+                    await fetch('/api/track/stop', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ task_id: state.taskId })
+                    });
+                    if (pollTimer) {
+                        clearTimeout(pollTimer);
+                        pollTimer = null;
+                    }
+                    if (!isPollingActive) {
+                        pollProgress();
+                    }
+                } catch (err) {
+                    state.isStopping = false;
+                    updateStopResumeButtonUI();
+                    alert(`Error stopping sync: ${err.message}`);
+                }
+                return;
+            }
+
+            if (state.isPaused && !state.isTracking) {
+                const targetSet = (state.pausedTargetAwbs && state.pausedTargetAwbs.length > 0)
+                    ? new Set(state.pausedTargetAwbs.map(x => String(x).trim()))
+                    : null;
+
+                const remainingList = (state.shipments || []).filter(s => {
+                    if (!s) return false;
+                    const awb = String(s.tracking_number || '').trim();
+                    if (targetSet && !targetSet.has(awb)) return false;
+                    const st = (s.status || '').toLowerCase().trim();
+                    const ls = (s.last_sync || '').trim();
+                    return (!ls || ls === '-' || ls === '' || st === 'pending');
+                });
+
+                const remainingAwbs = Array.from(new Set(remainingList.map(s => String(s.tracking_number).trim()).filter(Boolean)));
+                if (remainingAwbs.length === 0) {
+                    state.isPaused = false;
+                    progressBarFill.style.width = '100%';
+                    progressPercent.textContent = '100%';
+                    progressText.textContent = 'Sync Completed!';
+                    updateSelectionUI();
+                    saveSessionState(true);
+                    return;
+                }
+
+                try {
+                    syncStartTime = Date.now();
+                    const grandTotal = state.pausedTargetTotal || (state.shipments || []).length;
+                    const completedOffset = Math.max(0, grandTotal - remainingList.length);
+                    syncInitialCompleted = completedOffset;
+
+                    const remainingSet = new Set(remainingAwbs);
+                    const preDoneAwbs = new Set();
+                    (state.shipments || []).forEach(s => {
+                        const awb = String(s.tracking_number || '').trim();
+                        if (targetSet && !targetSet.has(awb)) return;
+                        if (!remainingSet.has(awb)) preDoneAwbs.add(awb);
+                    });
+
+                    state.isTracking = true;
+                    state.isPaused = false;
+                    state.isStopping = false;
+                    state.activeSyncMode = state.pausedSyncMode || 'all';
+                    state.activeSelectedAwbs = remainingSet;
+                    state.runTotal = grandTotal;
+                    state.runTargetAwbs = targetSet;
+                    state.runDoneSet = preDoneAwbs;
+                    state.lastSyncedCount = grandTotal;
+
+                    startTrackingBtn.disabled = true;
+                    if (syncPendingBtn) syncPendingBtn.disabled = true;
+                    if (syncSelectedBtn) syncSelectedBtn.disabled = true;
+                    updateStopResumeButtonUI();
+                    updateETA(state.shipments);
+                    progressPanel.style.visibility = 'visible';
+                    progressText.textContent = `Resuming sync for ${remainingAwbs.length} remaining shipments...`;
+                    saveSessionState(true);
+                    renderCurrentPage();
+
+                    const startRes = await fetch('/api/track/start', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            task_id: state.taskId,
+                            shipments: state.shipments,
+                            capture_screenshot: !!state.captureScreenshot,
+                            selected_tracking_numbers: remainingAwbs,
+                            is_resume: true,
+                            completed_offset: completedOffset,
+                            grand_total: grandTotal
+                        })
+                    });
+
+                    if (!startRes.ok) {
+                        const errData = await startRes.json().catch(() => ({}));
+                        throw new Error(errData.detail || 'Failed to resume tracking');
+                    }
+
+                    pollProgress();
+                } catch (err) {
+                    alert(`Error resuming tracking: ${err.message}`);
+                    state.isTracking = false;
+                    state.isPaused = true;
+                    state.isStopping = false;
+                    updateSelectionUI();
+                    saveSessionState(true);
+                }
             }
         });
     }
@@ -896,23 +1126,32 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        const total     = shipments.length;
-        const completed = shipments.filter(s =>
-            s.last_sync && s.last_sync !== '-' && s.last_sync !== ''
-        ).length;
-
+        const total = state.runTotal > 0 ? state.runTotal : shipments.length;
         if (total === 0) {
             if (headerEtaGroup) headerEtaGroup.style.display = 'none';
             if (headerEtaDivider) headerEtaDivider.style.display = 'none';
             return;
         }
 
+        let completed = 0;
+        if (state.runDoneSet && (state.runTotal > 0 || state.runTargetAwbs)) {
+            for (let i = 0; i < shipments.length; i++) {
+                const awb = String(shipments[i].tracking_number || '').trim();
+                if (state.runTargetAwbs && !state.runTargetAwbs.has(awb)) continue;
+                if (state.runDoneSet.has(awb)) completed++;
+            }
+            completed = Math.min(total, completed);
+        } else {
+            completed = shipments.filter(s => s.last_sync && s.last_sync !== '-' && s.last_sync !== '').length;
+        }
+
         if (headerEtaGroup) headerEtaGroup.style.display = 'flex';
         if (headerEtaDivider) headerEtaDivider.style.display = 'block';
 
         const elapsedSec = (Date.now() - syncStartTime) / 1000;
-        const avgPerItem = completed > 0 ? elapsedSec / completed : null;
-        const remaining  = total - completed;
+        const sessionCompleted = Math.max(0, completed - syncInitialCompleted);
+        const avgPerItem = sessionCompleted >= 3 ? elapsedSec / sessionCompleted : null;
+        const remaining  = Math.max(0, total - completed);
         const etaSec     = avgPerItem ? avgPerItem * remaining : null;
 
         // Count display (Clean number format, no emojis)
@@ -922,7 +1161,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Time display (Clean text, no emojis)
         if (etaTime) {
-            if (completed < 3) {
+            if (sessionCompleted < 3) {
                 etaTime.textContent = 'Calculating...';
             } else if (etaSec !== null) {
                 etaTime.textContent = formatDuration(etaSec);
@@ -933,7 +1172,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Speed display (Clean text, no emojis)
         if (etaSpeed) {
-            if (avgPerItem !== null && completed >= 3) {
+            if (avgPerItem !== null && sessionCompleted >= 3) {
                 etaSpeed.textContent = `${avgPerItem.toFixed(1)}s/item`;
             } else {
                 etaSpeed.textContent = '—';
@@ -1015,6 +1254,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (data.status === 'completed') {
                 state.isTracking = false;
+                state.isPaused = false;
+                state.isStopping = false;
+                state.pausedTargetAwbs = null;
+                state.pausedTargetTotal = 0;
+                state.runTotal = 0;
+                state.runTargetAwbs = null;
+                state.runDoneSet = new Set();
                 if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
                 progressBarFill.style.width = '100%';
                 progressPercent.textContent = '100%';
@@ -1033,8 +1279,25 @@ document.addEventListener('DOMContentLoaded', () => {
                     state.activeSelectedAwbs = null;
                     state.activeSyncMode = 'all';
                 }, 350);
+            } else if (data.status === 'paused') {
+                state.isTracking = false;
+                state.isStopping = false;
+                state.isPaused = true;
+                if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+                state.activeSelectedAwbs = null;
+                progressText.textContent = data.current_action || 'Sync paused. Click Start to resume.';
+                startTrackingBtn.disabled = false;
+                if (headerEtaGroup) headerEtaGroup.style.display = 'none';
+                if (headerEtaDivider) headerEtaDivider.style.display = 'none';
+                syncStartTime = null;
+                applyFilters(false);
+                recalculateStats();
+                updateSelectionUI();
+                saveSessionState(true);
             } else if (data.status === 'failed') {
                 state.isTracking = false;
+                state.isPaused = false;
+                state.isStopping = false;
                 if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
                 state.activeSelectedAwbs = null;
                 state.activeSyncMode = 'all';
@@ -1049,6 +1312,8 @@ document.addEventListener('DOMContentLoaded', () => {
             } else if (data.status === 'idle') {
                 // Task is idle (e.g. restored from session or paused)
                 state.isTracking = false;
+                state.isPaused = false;
+                state.isStopping = false;
                 if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
                 state.activeSelectedAwbs = null;
                 state.activeSyncMode = 'all';
@@ -1673,9 +1938,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Build fast lookup map of updates
         const updatesMap = new Map();
+        if (!state.runDoneSet) state.runDoneSet = new Set();
         for (let i = 0; i < updates.length; i++) {
             if (updates[i] && updates[i].tracking_number) {
-                updatesMap.set(updates[i].tracking_number, updates[i]);
+                const tn = String(updates[i].tracking_number).trim();
+                updatesMap.set(tn, updates[i]);
+                state.runDoneSet.add(tn);
             }
         }
 
@@ -1729,7 +1997,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 let badgeClass = 'badge-pending';
                 if (statusKey === 'delivered') badgeClass = 'badge-delivered';
                 else if (statusKey.includes('transit') || statusKey.includes('picked') || statusKey.includes('out_for')) badgeClass = 'badge-transit';
-                else if (statusKey === 'exception' || statusKey.includes('fail') || statusKey.includes('error') || statusKey.includes('invalid') || statusKey.includes('not_found') || statusKey.includes('not found')) badgeClass = 'badge-exception';
+                else if (statusKey === 'exception' || statusKey.includes('fail') || statusKey.includes('error') || statusKey.includes('invalid') || statusKey.includes('not_found') || statusKey.includes('not found') || statusKey.includes('no_awb') || statusKey.includes('retry_needed')) badgeClass = 'badge-exception';
                 
                 statusCell.className = `badge ${badgeClass} status-cell-badge`;
                 statusCell.textContent = item.status;
@@ -1811,7 +2079,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 let badgeClass = 'badge-pending';
                 if (statusKey === 'delivered') badgeClass = 'badge-delivered';
                 else if (statusKey.includes('transit') || statusKey.includes('picked') || statusKey.includes('out_for')) badgeClass = 'badge-transit';
-                else if (statusKey === 'exception' || statusKey.includes('fail') || statusKey.includes('error') || statusKey.includes('invalid') || statusKey.includes('not_found') || statusKey.includes('not found')) badgeClass = 'badge-exception';
+                else if (statusKey === 'exception' || statusKey.includes('fail') || statusKey.includes('error') || statusKey.includes('invalid') || statusKey.includes('not_found') || statusKey.includes('not found') || statusKey.includes('no_awb') || statusKey.includes('retry_needed')) badgeClass = 'badge-exception';
                 
                 statusCell.className = `badge ${badgeClass} status-cell-badge`;
                 statusCell.textContent = item.status;
@@ -1899,7 +2167,7 @@ document.addEventListener('DOMContentLoaded', () => {
             let badgeClass = 'badge-pending';
             if (statusKey === 'delivered') badgeClass = 'badge-delivered';
             else if (statusKey.includes('transit') || statusKey.includes('picked') || statusKey.includes('out_for')) badgeClass = 'badge-transit';
-            else if (statusKey === 'exception' || statusKey.includes('fail') || statusKey.includes('error') || statusKey.includes('invalid') || statusKey.includes('not_found') || statusKey.includes('not found')) badgeClass = 'badge-exception';
+            else if (statusKey === 'exception' || statusKey.includes('fail') || statusKey.includes('error') || statusKey.includes('invalid') || statusKey.includes('not_found') || statusKey.includes('not found') || statusKey.includes('no_awb') || statusKey.includes('retry_needed')) badgeClass = 'badge-exception';
 
             // Determine timestamp filled/empty status
             const isTimestampEmpty = !item.timestamp || item.timestamp === '-';
@@ -2174,7 +2442,7 @@ document.addEventListener('DOMContentLoaded', () => {
             let badgeClass = 'badge-pending';
             if (statusKey === 'delivered') badgeClass = 'badge-delivered';
             else if (statusKey.includes('transit') || statusKey.includes('picked') || statusKey.includes('out_for')) badgeClass = 'badge-transit';
-            else if (statusKey === 'exception' || statusKey.includes('fail') || statusKey.includes('error') || statusKey.includes('invalid') || statusKey.includes('not_found') || statusKey.includes('not found')) badgeClass = 'badge-exception';
+            else if (statusKey === 'exception' || statusKey.includes('fail') || statusKey.includes('error') || statusKey.includes('invalid') || statusKey.includes('not_found') || statusKey.includes('not found') || statusKey.includes('no_awb') || statusKey.includes('retry_needed')) badgeClass = 'badge-exception';
             
             const resStatus = document.getElementById('res-status');
             resStatus.innerHTML = `<span class="badge ${badgeClass}">${data.status}</span>`;
@@ -2266,7 +2534,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let badgeClass = 'badge-pending';
         if (statusKey === 'delivered') badgeClass = 'badge-delivered';
         else if (['in_transit', 'in transit', 'picked_up', 'out_for_delivery', 'out for delivery', 'out_for_pickup'].includes(statusKey)) badgeClass = 'badge-transit';
-        else if (statusKey === 'exception' || statusKey.includes('fail') || statusKey.includes('error') || statusKey.includes('invalid') || statusKey.includes('not_found') || statusKey.includes('not found')) badgeClass = 'badge-exception';
+        else if (statusKey === 'exception' || statusKey.includes('fail') || statusKey.includes('error') || statusKey.includes('invalid') || statusKey.includes('not_found') || statusKey.includes('not found') || statusKey.includes('no_awb') || statusKey.includes('retry_needed')) badgeClass = 'badge-exception';
 
         timelineStatusBadge.innerHTML = `<span class="badge ${badgeClass}">${item.status || 'Pending'}</span>`;
         timelineLocation.textContent = item.last_location || 'Pending scan';
