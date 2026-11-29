@@ -763,6 +763,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (syncPendingBtn) syncPendingBtn.disabled = true;
             if (syncSelectedBtn) syncSelectedBtn.disabled = true;
             progressPanel.style.visibility = 'visible';
+            progressPanel.classList.add('is-syncing');
             state.isTracking = true;
             state.isPaused = false;
             state.isStopping = false;
@@ -1218,6 +1219,9 @@ document.addEventListener('DOMContentLoaded', () => {
             headerEtaGroup.style.display = 'flex';
             headerEtaGroup.classList.remove('is-syncing');
         }
+        if (progressPanel) {
+            progressPanel.classList.remove('is-syncing');
+        }
         if (headerEtaDivider) headerEtaDivider.style.display = 'none';
         if (etaCount) etaCount.textContent = '0';
         if (etaTime) etaTime.textContent = '0s';
@@ -1251,6 +1255,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (headerEtaGroup) {
             headerEtaGroup.style.display = 'flex';
             headerEtaGroup.classList.add('is-syncing');
+        }
+        if (progressPanel) {
+            progressPanel.classList.add('is-syncing');
         }
         if (headerEtaDivider) headerEtaDivider.style.display = 'block';
 

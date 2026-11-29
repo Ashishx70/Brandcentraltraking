@@ -3403,6 +3403,63 @@ input:checked + .slider:before {
     min-width: 0;
 }
 
+.progress-live-icon-wrap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: #f1f5f9;
+    color: #94a3b8;
+    flex-shrink: 0;
+    transition: all 0.25s ease;
+}
+
+.progress-spinner-icon {
+    display: block;
+    width: 12px;
+    height: 12px;
+    transition: color 0.25s ease;
+}
+
+/* When Syncing: spin icon & stream animated stripes across progress bar */
+#progress-panel.is-syncing .progress-live-icon-wrap {
+    background: #eef2ff;
+    color: #4f46e5;
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.15);
+}
+
+#progress-panel.is-syncing .progress-spinner-icon {
+    animation: header-sync-rotate 1.1s linear infinite;
+}
+
+#progress-panel.is-syncing .progress-bar-fill {
+    position: relative;
+    overflow: hidden;
+    background-image: linear-gradient(
+        45deg,
+        rgba(255, 255, 255, 0.3) 25%,
+        transparent 25%,
+        transparent 50%,
+        rgba(255, 255, 255, 0.3) 50%,
+        rgba(255, 255, 255, 0.3) 75%,
+        transparent 75%,
+        transparent
+    ) !important;
+    background-size: 20px 20px !important;
+    animation: progress-bar-stripes 0.8s linear infinite !important;
+}
+
+@keyframes progress-bar-stripes {
+    0% {
+        background-position: 20px 0;
+    }
+    100% {
+        background-position: 0 0;
+    }
+}
+
 .slim-progress-group .progress-status-text {
     font-size: 0.74rem;
     font-weight: 500;
