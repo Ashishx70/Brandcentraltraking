@@ -1916,6 +1916,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     initCustomGlassDropdown('trigger-filter-courier', 'menu-filter-courier', 'filter-courier', 'label-filter-courier');
     initCustomGlassDropdown('trigger-filter-status', 'menu-filter-status', 'filter-status', 'label-filter-status');
+    initCustomGlassDropdown('trigger-quick-courier', 'menu-quick-courier', 'quick-courier-select', 'label-quick-courier');
 
     // Close on outside click
     document.addEventListener('click', (e) => {
@@ -3634,6 +3635,12 @@ document.addEventListener('DOMContentLoaded', () => {
             // Clear inputs
             quickAwbInput.value = '';
             quickCourierSelect.value = '';
+            const quickCourierLabel = document.getElementById('label-quick-courier');
+            if (quickCourierLabel) quickCourierLabel.textContent = 'Select Courier';
+            const menuQuickCourier = document.getElementById('menu-quick-courier');
+            if (menuQuickCourier) {
+                menuQuickCourier.querySelectorAll('.glass-dropdown-item').forEach(i => i.classList.remove('active'));
+            }
 
             // Update shipment in table if present, or add to table so user can view/export/download screenshot
             const existingIdx = (state.shipments || []).findIndex(s => s.tracking_number === data.tracking_number);

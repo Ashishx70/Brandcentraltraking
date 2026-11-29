@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="/static/style.css?v=3.9.6">
+    <link rel="stylesheet" href="/static/style.css?v=3.9.7">
     <!-- Lucide Icons CDN -->
     <script src="https://unpkg.com/lucide@latest"></script>
 </head>
@@ -275,17 +275,60 @@
                         <i data-lucide="search" class="quick-input-icon"></i>
                         <input type="text" id="quick-awb-input" placeholder="Enter AWB No...">
                     </div>
-                    <select id="quick-courier-select">
-                        <option value="" disabled selected>Select Courier</option>
-                        <option value="bluedart">Blue Dart</option>
-                        <option value="delhivery">Delhivery</option>
-                        <option value="dtdc">DTDC</option>
-                        <option value="ecomexpress">Ecom Express</option>
-                        <option value="ekart">Ekart</option>
-                        <option value="indiapost">India Post</option>
-                        <option value="shadowfax">Shadowfax</option>
-                        <option value="xpressbees">Xpressbees</option>
-                    </select>
+                    <div class="custom-glass-dropdown" id="dropdown-quick-courier">
+                        <select id="quick-courier-select" style="display: none;">
+                            <option value="" disabled selected>Select Courier</option>
+                            <option value="bluedart">Blue Dart</option>
+                            <option value="delhivery">Delhivery</option>
+                            <option value="dtdc">DTDC</option>
+                            <option value="ecomexpress">Ecom Express</option>
+                            <option value="ekart">Ekart</option>
+                            <option value="indiapost">India Post</option>
+                            <option value="shadowfax">Shadowfax</option>
+                            <option value="xpressbees">Xpressbees</option>
+                        </select>
+                        <button type="button" class="glass-dropdown-trigger" id="trigger-quick-courier">
+                            <span class="dropdown-trigger-content">
+                                <i data-lucide="truck" class="dropdown-trigger-icon"></i>
+                                <span class="dropdown-trigger-text" id="label-quick-courier">Select Courier</span>
+                            </span>
+                            <i data-lucide="chevron-down" class="dropdown-caret"></i>
+                        </button>
+                        <div class="glass-dropdown-menu" id="menu-quick-courier" style="display: none;">
+                            <div class="glass-dropdown-item" data-value="bluedart">
+                                <span class="dropdown-item-dot" style="background: #2563eb; box-shadow: 0 0 5px rgba(37, 99, 235, 0.7);"></span>
+                                <span>Blue Dart</span>
+                            </div>
+                            <div class="glass-dropdown-item" data-value="delhivery">
+                                <span class="dropdown-item-dot" style="background: #0d9488; box-shadow: 0 0 5px rgba(13, 148, 136, 0.7);"></span>
+                                <span>Delhivery</span>
+                            </div>
+                            <div class="glass-dropdown-item" data-value="dtdc">
+                                <span class="dropdown-item-dot" style="background: #dc2626; box-shadow: 0 0 5px rgba(220, 38, 38, 0.7);"></span>
+                                <span>DTDC</span>
+                            </div>
+                            <div class="glass-dropdown-item" data-value="ecomexpress">
+                                <span class="dropdown-item-dot" style="background: #d97706; box-shadow: 0 0 5px rgba(217, 119, 6, 0.7);"></span>
+                                <span>Ecom Express</span>
+                            </div>
+                            <div class="glass-dropdown-item" data-value="ekart">
+                                <span class="dropdown-item-dot" style="background: #f59e0b; box-shadow: 0 0 5px rgba(245, 158, 11, 0.7);"></span>
+                                <span>Ekart</span>
+                            </div>
+                            <div class="glass-dropdown-item" data-value="indiapost">
+                                <span class="dropdown-item-dot" style="background: #b91c1c; box-shadow: 0 0 5px rgba(185, 28, 28, 0.7);"></span>
+                                <span>India Post</span>
+                            </div>
+                            <div class="glass-dropdown-item" data-value="shadowfax">
+                                <span class="dropdown-item-dot" style="background: #7c3aed; box-shadow: 0 0 5px rgba(124, 58, 237, 0.7);"></span>
+                                <span>Shadowfax</span>
+                            </div>
+                            <div class="glass-dropdown-item" data-value="xpressbees">
+                                <span class="dropdown-item-dot" style="background: #ea580c; box-shadow: 0 0 5px rgba(234, 88, 12, 0.7);"></span>
+                                <span>Xpressbees</span>
+                            </div>
+                        </div>
+                    </div>
                     <button class="btn btn-primary" id="quick-track-btn">
                         <i data-lucide="plus"></i> Add & Track
                     </button>
@@ -1064,6 +1107,6 @@
     </div>
 
     <!-- Script -->
-    <script src="/static/app.js?v=3.9.6"></script>
+    <script src="/static/app.js?v=3.9.7"></script>
 </body>
 </html>
