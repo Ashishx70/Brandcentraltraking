@@ -2182,25 +2182,81 @@ input:checked + .slider:before {
     color: var(--text-muted);
 }
 
+.quick-title-group {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.quick-icon-badge {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.14) 0%, rgba(79, 70, 229, 0.08) 100%);
+    border: 1px solid rgba(99, 102, 241, 0.35);
+    color: #4f46e5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-shadow: 0 2px 6px rgba(79, 70, 229, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+}
+
+.quick-icon-badge svg,
+.quick-icon-badge [data-lucide] {
+    width: 16px;
+    height: 16px;
+    stroke-width: 2.2;
+}
+
 .quick-track-form {
     display: flex;
     gap: 6px;
     align-items: center;
 }
 
-.quick-track-form input {
+.quick-input-wrapper {
+    position: relative;
     flex: 1.15 1 0;
     width: 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+}
+
+.quick-input-wrapper .quick-input-icon {
+    position: absolute;
+    left: 9px;
+    width: 14px;
+    height: 14px;
+    color: #64748b;
+    pointer-events: none;
+    transition: color 0.15s ease;
+}
+
+.quick-input-wrapper input {
+    width: 100%;
     background-color: var(--input-bg);
     border: 1px solid var(--input-border);
     border-radius: var(--radius-md);
-    padding: 8px 10px;
+    padding: 8px 10px 8px 29px;
     color: var(--text-color);
     font-size: 0.82rem;
     outline: none;
     font-family: inherit;
     transition: var(--transition-smooth);
     min-width: 0;
+}
+
+.quick-input-wrapper input:focus {
+    border-color: var(--accent-primary);
+    background-color: #fff;
+}
+
+.quick-input-wrapper:focus-within .quick-input-icon {
+    color: #4f46e5;
 }
 
 .quick-track-form select {
@@ -3354,44 +3410,54 @@ input:checked + .slider:before {
     height: 16px;
 }
 
-/* Admin Module Switcher in Header */
+/* Admin Module Switcher in Header - Blue Glass Style */
 .admin-switcher {
     display: flex;
     align-items: center;
-    gap: 6px;
-    background: #f1f5f9;
+    gap: 5px;
+    background: linear-gradient(135deg, rgba(2, 132, 199, 0.08) 0%, rgba(14, 165, 233, 0.04) 100%);
     padding: 3px 6px;
     border-radius: 10px;
-    border: 1px solid #e2e8f0;
+    border: 1px solid rgba(14, 165, 233, 0.35);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 2px 6px rgba(14, 165, 233, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 .switcher-lbl {
     font-size: 0.78rem;
-    font-weight: 600;
-    color: #64748b;
+    font-weight: 700;
+    color: #0284c7;
     margin-left: 4px;
+    letter-spacing: 0.3px;
 }
 
 .admin-mod-btn {
-    padding: 4px 12px;
-    border: none;
+    padding: 4px 11px;
+    border: 1px solid transparent;
     background: transparent;
-    color: #64748b;
+    color: #0369a1;
     font-size: 0.82rem;
     font-weight: 600;
-    border-radius: 6px;
+    border-radius: 7px;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: all 0.18s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
 }
 
 .admin-mod-btn:hover {
-    color: #0f172a;
+    color: #0284c7;
+    background: rgba(14, 165, 233, 0.12);
 }
 
 .admin-mod-btn.active {
-    background: #ffffff;
-    color: #4f46e5;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+    background: linear-gradient(135deg, rgba(14, 165, 233, 0.22) 0%, rgba(2, 132, 199, 0.12) 100%);
+    border-color: rgba(14, 165, 233, 0.55);
+    color: #0369a1;
+    font-weight: 700;
+    box-shadow: 0 2px 6px rgba(14, 165, 233, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 /* ==========================================================================
@@ -3480,12 +3546,12 @@ input:checked + .slider:before {
     top: calc(100% + 8px);
     right: 0;
     width: 326px;
-    background: rgba(255, 255, 255, 0.88);
+    background: rgba(255, 255, 255, 0.90);
     backdrop-filter: blur(24px) saturate(180%);
     -webkit-backdrop-filter: blur(24px) saturate(180%);
-    border: 1px solid rgba(99, 102, 241, 0.32);
+    border: 1px solid rgba(249, 115, 22, 0.38);
     border-radius: 16px;
-    box-shadow: 0 24px 48px -10px rgba(79, 70, 229, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.9) inset;
+    box-shadow: 0 24px 48px -10px rgba(249, 115, 22, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.9) inset;
     padding: 15px;
     z-index: 9500;
 }
@@ -3499,26 +3565,26 @@ input:checked + .slider:before {
 
 .cal-preset-btn {
     padding: 5px 6px;
-    border: 1px solid rgba(99, 102, 241, 0.22);
-    background: rgba(248, 250, 252, 0.7);
-    color: #4338ca;
+    border: 1px solid rgba(249, 115, 22, 0.25);
+    background: rgba(255, 247, 237, 0.7);
+    color: #ea580c;
     border-radius: 8px;
     font-size: 0.74rem;
     font-weight: 700;
     cursor: pointer;
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
-    box-shadow: 0 1px 3px rgba(79, 70, 229, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    box-shadow: 0 1px 3px rgba(249, 115, 22, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
     transition: all 0.15s ease;
     text-align: center;
 }
 
 .cal-preset-btn:hover,
 .cal-preset-btn.active {
-    background: linear-gradient(135deg, rgba(99, 102, 241, 0.22) 0%, rgba(139, 92, 246, 0.14) 100%);
-    border-color: rgba(99, 102, 241, 0.55);
-    color: #3730a3;
-    box-shadow: 0 2px 8px rgba(99, 102, 241, 0.18), inset 0 1px 0 rgba(255, 255, 255, 1);
+    background: linear-gradient(135deg, rgba(249, 115, 22, 0.22) 0%, rgba(234, 88, 12, 0.14) 100%);
+    border-color: rgba(249, 115, 22, 0.60);
+    color: #c2410c;
+    box-shadow: 0 2px 8px rgba(249, 115, 22, 0.18), inset 0 1px 0 rgba(255, 255, 255, 1);
     transform: translateY(-1px);
 }
 
@@ -3532,8 +3598,8 @@ input:checked + .slider:before {
 .cal-month-label {
     font-size: 0.92rem;
     font-weight: 800;
-    color: #1e1b4b;
-    background: linear-gradient(135deg, #1e1b4b 0%, #4338ca 100%);
+    color: #7c2d12;
+    background: linear-gradient(135deg, #7c2d12 0%, #ea580c 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
 }
@@ -3541,10 +3607,10 @@ input:checked + .slider:before {
 .cal-nav-btn {
     width: 28px;
     height: 28px;
-    border: 1px solid rgba(99, 102, 241, 0.28);
+    border: 1px solid rgba(249, 115, 22, 0.30);
     background: rgba(255, 255, 255, 0.75);
     border-radius: 8px;
-    color: #4f46e5;
+    color: #ea580c;
     font-size: 1rem;
     font-weight: 700;
     line-height: 1;
@@ -3554,14 +3620,14 @@ input:checked + .slider:before {
     justify-content: center;
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
-    box-shadow: 0 1px 3px rgba(79, 70, 229, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    box-shadow: 0 1px 3px rgba(249, 115, 22, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
     transition: all 0.15s ease;
 }
 
 .cal-nav-btn:hover {
-    background: rgba(99, 102, 241, 0.18);
-    border-color: rgba(99, 102, 241, 0.5);
-    color: #312e81;
+    background: rgba(249, 115, 22, 0.18);
+    border-color: rgba(249, 115, 22, 0.55);
+    color: #9a3412;
     transform: scale(1.05);
 }
 
@@ -3571,7 +3637,7 @@ input:checked + .slider:before {
     text-align: center;
     font-size: 0.73rem;
     font-weight: 800;
-    color: #6366f1;
+    color: #ea580c;
     margin-bottom: 6px;
     text-transform: uppercase;
     letter-spacing: 0.4px;
@@ -3605,16 +3671,16 @@ input:checked + .slider:before {
 }
 
 .cal-day:not(.empty):hover {
-    background: rgba(99, 102, 241, 0.14);
-    border-color: rgba(99, 102, 241, 0.3);
-    color: #3730a3;
+    background: rgba(249, 115, 22, 0.14);
+    border-color: rgba(249, 115, 22, 0.35);
+    color: #9a3412;
     transform: scale(1.04);
 }
 
 .cal-day.is-today {
-    border: 1.5px solid #6366f1;
-    background: rgba(99, 102, 241, 0.08);
-    color: #4338ca;
+    border: 1.5px solid #ea580c;
+    background: rgba(249, 115, 22, 0.10);
+    color: #c2410c;
     font-weight: 800;
 }
 
@@ -3632,22 +3698,22 @@ input:checked + .slider:before {
 }
 
 .cal-day.in-range {
-    background: rgba(99, 102, 241, 0.16);
-    color: #3730a3;
+    background: rgba(249, 115, 22, 0.16);
+    color: #9a3412;
     border-radius: 6px;
 }
 
 .cal-day.selected {
-    background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%) !important;
+    background: linear-gradient(135deg, #ea580c 0%, #f97316 100%) !important;
     color: #ffffff !important;
     font-weight: 800;
     border-radius: 8px;
-    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.45);
+    box-shadow: 0 4px 14px rgba(249, 115, 22, 0.45);
 }
 
 .cal-day.selected.has-data::after {
-    background: #34d399;
-    box-shadow: 0 0 6px #34d399;
+    background: #ffffff;
+    box-shadow: 0 0 6px #ffffff;
 }
 
 .cal-footer {
@@ -3656,7 +3722,7 @@ input:checked + .slider:before {
     justify-content: space-between;
     margin-top: 12px;
     padding-top: 10px;
-    border-top: 1px solid rgba(99, 102, 241, 0.15);
+    border-top: 1px solid rgba(249, 115, 22, 0.18);
 }
 
 .cal-range-info {
@@ -3664,43 +3730,37 @@ input:checked + .slider:before {
     flex-direction: column;
     gap: 2px;
     font-size: 0.74rem;
-    color: #6366f1;
-    background: rgba(99, 102, 241, 0.08);
+    color: #ea580c;
+    background: rgba(249, 115, 22, 0.08);
     padding: 5px 9px;
     border-radius: 8px;
-    border: 1px solid rgba(99, 102, 241, 0.2);
+    border: 1px solid rgba(249, 115, 22, 0.22);
 }
 
 .cal-range-info strong {
-    color: #1e1b4b;
-}
-    font-size: 0.74rem;
-    color: #64748b;
-}
-
-.cal-range-info strong {
-    color: #0f172a;
+    color: #7c2d12;
 }
 
 .cal-apply-btn {
     padding: 6px 13px;
-    border: 1px solid rgba(99, 102, 241, 0.35);
+    border: 1px solid rgba(249, 115, 22, 0.40);
     border-radius: 7px;
-    background: linear-gradient(135deg, rgba(99, 102, 241, 0.14) 0%, rgba(79, 70, 229, 0.08) 100%);
-    color: #4f46e5;
+    background: linear-gradient(135deg, rgba(249, 115, 22, 0.16) 0%, rgba(234, 88, 12, 0.08) 100%);
+    color: #ea580c;
     font-size: 0.8rem;
     font-weight: 600;
     cursor: pointer;
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
-    box-shadow: 0 1px 4px rgba(79, 70, 229, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    box-shadow: 0 1px 4px rgba(249, 115, 22, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85);
     transition: all 0.15s ease;
 }
 
 .cal-apply-btn:hover {
-    background: linear-gradient(135deg, rgba(99, 102, 241, 0.24) 0%, rgba(79, 70, 229, 0.15) 100%);
-    border-color: rgba(99, 102, 241, 0.55);
-    color: #3730a3;
+    background: linear-gradient(135deg, rgba(249, 115, 22, 0.26) 0%, rgba(234, 88, 12, 0.16) 100%);
+    border-color: rgba(249, 115, 22, 0.65);
+    color: #9a3412;
+    box-shadow: 0 2px 8px rgba(249, 115, 22, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 /* Unified Single Search Box (Local Filter + Universal All-Dates Search) */

@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Custom CSS -->
-    <link rel="stylesheet" href="/static/style.css?v=3.9.5">
+    <link rel="stylesheet" href="/static/style.css?v=3.9.6">
     <!-- Lucide Icons CDN -->
     <script src="https://unpkg.com/lucide@latest"></script>
 </head>
@@ -251,9 +251,14 @@
             <!-- Quick Track Panel -->
             <section class="controls-bar quick-track-bar" id="quick-track-panel">
                 <div class="quick-track-header">
-                    <div class="quick-track-title">
-                        <span class="quick-title">Quick Single Track</span>
-                        <span class="quick-subtitle">Track without file</span>
+                    <div class="quick-title-group">
+                        <div class="quick-icon-badge">
+                            <i data-lucide="zap"></i>
+                        </div>
+                        <div class="quick-track-title">
+                            <span class="quick-title">Quick Single Track</span>
+                            <span class="quick-subtitle">Track without file</span>
+                        </div>
                     </div>
                     <div class="mode-toggle-container quick-mode-toggle" title="Fast Track fetches tracking instantly. Image Mode captures official portal images.">
                         <label class="switch">
@@ -266,7 +271,10 @@
                     </div>
                 </div>
                 <div class="quick-track-form">
-                    <input type="text" id="quick-awb-input" placeholder="Enter AWB No...">
+                    <div class="quick-input-wrapper">
+                        <i data-lucide="search" class="quick-input-icon"></i>
+                        <input type="text" id="quick-awb-input" placeholder="Enter AWB No...">
+                    </div>
                     <select id="quick-courier-select">
                         <option value="" disabled selected>Select Courier</option>
                         <option value="bluedart">Blue Dart</option>
@@ -1056,6 +1064,6 @@
     </div>
 
     <!-- Script -->
-    <script src="/static/app.js?v=3.9.5"></script>
+    <script src="/static/app.js?v=3.9.6"></script>
 </body>
 </html>
